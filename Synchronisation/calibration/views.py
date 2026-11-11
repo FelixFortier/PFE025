@@ -4,7 +4,7 @@ views.py – Projections, virtual views and geometry helpers.
 Projections (model attribute "projection" in config.json):
   perspective         classic camera, pinhole + distortion (needs intrinsics)
   equirect            360° equirectangular panorama (stitched Insta360)
-  equirect_stereo_tb  stereo panorama, left eye on top / right eye below
+  equirect_stereo_tb  stereo panorama, left eye on top, right eye below
                       (Suometry). Both eyes are solved together.
 
 Camera frame convention (all projections): X right, Y down, Z forward.
@@ -12,8 +12,9 @@ For a panorama, "forward" is the centre of the image (longitude 0) and
 "up" is the top row.
 
 A panorama is never searched directly: the checkerboard is detected in
-virtual pinhole crops ("views": front/right/back/left/up/down) and the
-detected corners are mapped back to panorama pixels, then to rays.
+virtual pinhole crops called "views" (front/right/back/left/up/down).
+The detected corners are then mapped back to panorama pixels, and from
+there to directions (unit rays).
 """
 
 from dataclasses import dataclass
@@ -26,239 +27,351 @@ EQUIRECT = "equirect"
 EQUIRECT_STEREO_TB = "equirect_stereo_tb"
 PROJECTIONS = (PERSPECTIVE, EQUIRECT, EQUIRECT_STEREO_TB)
 
-VIEW_FOV_DEG = 120.0     # crops overlap so a board near an edge is whole in one
+# Views are wider than 90° so they overlap: a board near the edge of one
+# view is complete in the next one.
+VIEW_FIELD_OF_VIEW_DEG = 120.0
 
 
 @dataclass(frozen=True)
 class View:
     name: str
-    yaw_deg: float = 0.0     # + = to the right
-    pitch_deg: float = 0.0   # + = up
+    yaw_deg: float = 0.0     # positive = to the right
+    pitch_deg: float = 0.0   # positive = up
 
 
 MAIN_VIEW = View("main")
-PANO_VIEWS = (
-    View("front", 0, 0), View("right", 90, 0), View("back", 180, 0),
-    View("left", -90, 0), View("up", 0, 90), View("down", 0, -90),
+PANORAMA_VIEWS = (
+    View("front", yaw_deg=0, pitch_deg=0),
+    View("right", yaw_deg=90, pitch_deg=0),
+    View("back", yaw_deg=180, pitch_deg=0),
+    View("left", yaw_deg=-90, pitch_deg=0),
+    View("up", yaw_deg=0, pitch_deg=90),
+    View("down", yaw_deg=0, pitch_deg=-90),
 )
 
 
-def normalize_projection(p: str | None) -> str:
-    return p if p in PROJECTIONS else PERSPECTIVE
+def normalize_projection(projection: str | None) -> str:
+    """Unknown or missing projection -> perspective."""
+    if projection in PROJECTIONS:
+        return projection
+    return PERSPECTIVE
 
 
 def is_panorama(projection: str) -> bool:
-    return projection in (EQUIRECT, EQUIRECT_STEREO_TB)
+    return projection == EQUIRECT or projection == EQUIRECT_STEREO_TB
 
 
 def views_for(projection: str) -> tuple[View, ...]:
-    return PANO_VIEWS if is_panorama(projection) else (MAIN_VIEW,)
+    if is_panorama(projection):
+        return PANORAMA_VIEWS
+    return (MAIN_VIEW,)
 
 
 def view_by_name(projection: str, name: str) -> View:
-    for v in views_for(projection):
-        if v.name == name:
-            return v
+    """The view with this name, or the first view if the name is unknown."""
+    for view in views_for(projection):
+        if view.name == name:
+            return view
     return views_for(projection)[0]
 
 
 def eyes_for(projection: str) -> tuple[str, ...]:
-    return ("left", "right") if projection == EQUIRECT_STEREO_TB else ("mono",)
-
-
-def eye_rows(projection: str, eye: str, frame_h: int) -> tuple[int, int]:
-    """Row range [y0, y1) of the given eye in the full frame."""
     if projection == EQUIRECT_STEREO_TB:
-        half = frame_h // 2
-        return (0, half) if eye == "left" else (half, 2 * half)
-    return (0, frame_h)
+        return ("left", "right")
+    return ("mono",)
+
+
+def eye_rows(projection: str, eye: str, frame_height: int) -> tuple[int, int]:
+    """First row and end row (excluded) of the given eye in the frame."""
+    if projection != EQUIRECT_STEREO_TB:
+        return 0, frame_height
+    half_height = frame_height // 2
+    if eye == "left":
+        return 0, half_height
+    return half_height, 2 * half_height
 
 
 # ── rotations ────────────────────────────────────────────────────────────────
 
-def _rot_y(deg: float) -> np.ndarray:
-    a = np.radians(deg)
-    c, s = np.cos(a), np.sin(a)
-    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+def rotation_about_y(angle_deg: float) -> np.ndarray:
+    angle = np.radians(angle_deg)
+    cos_a = np.cos(angle)
+    sin_a = np.sin(angle)
+    return np.array([[cos_a, 0, sin_a],
+                     [0, 1, 0],
+                     [-sin_a, 0, cos_a]])
 
 
-def _rot_x(deg: float) -> np.ndarray:
-    a = np.radians(deg)
-    c, s = np.cos(a), np.sin(a)
-    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+def rotation_about_x(angle_deg: float) -> np.ndarray:
+    angle = np.radians(angle_deg)
+    cos_a = np.cos(angle)
+    sin_a = np.sin(angle)
+    return np.array([[1, 0, 0],
+                     [0, cos_a, -sin_a],
+                     [0, sin_a, cos_a]])
 
 
-def view_rotation(view: View) -> np.ndarray:
-    """Rotation view frame -> panorama frame."""
-    return _rot_y(view.yaw_deg) @ _rot_x(view.pitch_deg)
+def view_to_panorama_rotation(view: View) -> np.ndarray:
+    """Rotation from the view's camera frame to the panorama frame."""
+    return rotation_about_y(view.yaw_deg) @ rotation_about_x(view.pitch_deg)
 
 
-# ── equirectangular pixel <-> ray ────────────────────────────────────────────
+# ── panorama pixels <-> rays ─────────────────────────────────────────────────
 
-def erp_pixels_to_rays(pts: np.ndarray, w: int, h: int) -> np.ndarray:
-    """(N,2) ERP pixels of one eye (row 0 = top of that eye) -> (N,3) rays."""
-    u, v = pts[:, 0], pts[:, 1]
-    lon = (u + 0.5) / w * 2 * np.pi - np.pi
-    lat = np.pi / 2 - (v + 0.5) / h * np.pi
-    return np.stack([np.cos(lat) * np.sin(lon), -np.sin(lat),
-                     np.cos(lat) * np.cos(lon)], axis=1)
+def panorama_pixels_to_rays(pixels: np.ndarray, panorama_width: int,
+                            panorama_height: int) -> np.ndarray:
+    """(N, 2) pixels of one eye (row 0 = top of that eye) -> (N, 3) rays."""
+    column = pixels[:, 0]
+    row = pixels[:, 1]
+    longitude = (column + 0.5) / panorama_width * 2 * np.pi - np.pi
+    latitude = np.pi / 2 - (row + 0.5) / panorama_height * np.pi
+    ray_x = np.cos(latitude) * np.sin(longitude)
+    ray_y = -np.sin(latitude)
+    ray_z = np.cos(latitude) * np.cos(longitude)
+    return np.stack([ray_x, ray_y, ray_z], axis=1)
 
 
-def rays_to_erp_pixels(rays: np.ndarray, w: int, h: int) -> np.ndarray:
+def rays_to_panorama_pixels(rays: np.ndarray, panorama_width: int,
+                            panorama_height: int) -> np.ndarray:
+    """(..., 3) rays -> (..., 2) pixels of one eye."""
     rays = rays / np.linalg.norm(rays, axis=-1, keepdims=True)
-    lon = np.arctan2(rays[..., 0], rays[..., 2])
-    lat = np.arcsin(np.clip(-rays[..., 1], -1, 1))
-    u = (lon + np.pi) / (2 * np.pi) * w - 0.5
-    v = (np.pi / 2 - lat) / np.pi * h - 0.5
-    return np.stack([u, v], axis=-1)
+    longitude = np.arctan2(rays[..., 0], rays[..., 2])
+    latitude = np.arcsin(np.clip(-rays[..., 1], -1, 1))
+    column = (longitude + np.pi) / (2 * np.pi) * panorama_width - 0.5
+    row = (np.pi / 2 - latitude) / np.pi * panorama_height - 0.5
+    return np.stack([column, row], axis=-1)
 
 
-# ── rendering ────────────────────────────────────────────────────────────────
+# ── rendering a view ─────────────────────────────────────────────────────────
 
 @dataclass
-class RenderGeom:
-    """How pixels of a rendered view relate to the source frame."""
+class ViewGeometry:
+    """How the pixels of a rendered view relate to the original frame."""
     projection: str
     eye: str
-    scale: float = 1.0                 # perspective: view px = src px * scale
-    R: np.ndarray | None = None        # panorama: view -> pano rotation
-    f: float = 0.0
-    c: float = 0.0
-    erp_w: int = 0
-    erp_h: int = 0
-    row0: int = 0                      # first row of the eye in the frame
-    size: tuple[int, int] = (0, 0)     # (w, h) of the rendered view
+    view_size_px: int = 0
+    # perspective camera: view pixel = frame pixel * scale
+    scale: float = 1.0
+    # panorama: virtual pinhole camera looking in the view's direction
+    rotation_view_to_panorama: np.ndarray | None = None
+    focal_px: float = 0.0
+    centre_px: float = 0.0
+    panorama_width: int = 0
+    panorama_height: int = 0
+    eye_first_row: int = 0
 
-    def to_source(self, pts: np.ndarray) -> np.ndarray:
-        """(N,2) view pixels -> (N,2) pixels of the full source frame."""
-        pts = np.asarray(pts, np.float64).reshape(-1, 2)
-        if self.R is None:
-            return pts / self.scale
-        rays = np.column_stack([(pts[:, 0] - self.c) / self.f,
-                                (pts[:, 1] - self.c) / self.f,
-                                np.ones(len(pts))]) @ self.R.T
-        src = rays_to_erp_pixels(rays, self.erp_w, self.erp_h)
-        src[:, 0] %= self.erp_w
-        src[:, 1] += self.row0
-        return src
+    def view_pixels_to_frame_pixels(self, view_pixels: np.ndarray) -> np.ndarray:
+        """(N, 2) pixels of the view -> (N, 2) pixels of the original frame."""
+        view_pixels = np.asarray(view_pixels, np.float64).reshape(-1, 2)
+        if self.rotation_view_to_panorama is None:
+            return view_pixels / self.scale
+
+        x = (view_pixels[:, 0] - self.centre_px) / self.focal_px
+        y = (view_pixels[:, 1] - self.centre_px) / self.focal_px
+        z = np.ones(len(view_pixels))
+        rays_in_view = np.column_stack([x, y, z])
+        rays_in_panorama = rays_in_view @ self.rotation_view_to_panorama.T
+
+        frame_pixels = rays_to_panorama_pixels(
+            rays_in_panorama, self.panorama_width, self.panorama_height)
+        frame_pixels[:, 0] = frame_pixels[:, 0] % self.panorama_width
+        frame_pixels[:, 1] = frame_pixels[:, 1] + self.eye_first_row
+        return frame_pixels
+
+
+@dataclass
+class _RemapTable:
+    """Precomputed pixel lookup used by cv2.remap to render one view."""
+    map_x: np.ndarray
+    map_y: np.ndarray
+    rotation_view_to_panorama: np.ndarray
+    focal_px: float
+    centre_px: float
+    view_size_px: int
 
 
 class ViewRenderer:
-    """Renders views of frames. Remap tables are cached per geometry."""
+    """Renders views of frames. Lookup tables are cached per geometry."""
 
-    def __init__(self, fov_deg: float = VIEW_FOV_DEG):
-        self.fov_deg = fov_deg
-        self._cache: dict = {}
+    def __init__(self, field_of_view_deg: float = VIEW_FIELD_OF_VIEW_DEG):
+        self.field_of_view_deg = field_of_view_deg
+        self._table_cache: dict = {}
 
     def render(self, frame: np.ndarray, projection: str, view: View,
                eye: str = "mono", max_side: int | None = None
-               ) -> tuple[np.ndarray, RenderGeom]:
-        h, w = frame.shape[:2]
+               ) -> tuple[np.ndarray, ViewGeometry]:
+        """Returns the image of the view and its geometry.
+
+        max_side limits the size of the result (None = full resolution).
+        """
+        frame_height, frame_width = frame.shape[:2]
+
         if not is_panorama(projection):
-            scale = 1.0
-            if max_side and max(w, h) > max_side:
-                scale = max_side / max(w, h)
-                img = cv2.resize(frame, (round(w * scale), round(h * scale)),
-                                 interpolation=cv2.INTER_AREA)
-            else:
-                img = frame
-            return img, RenderGeom(projection, eye, scale=scale,
-                                   size=(img.shape[1], img.shape[0]))
+            return self._render_perspective(frame, projection, eye, max_side)
 
-        y0, y1 = eye_rows(projection, eye, h)
-        eh = y1 - y0
-        key = (w, eh, view, max_side, self.fov_deg)
-        entry = self._cache.get(key)
-        if entry is None:
-            entry = self._build_maps(w, eh, view, max_side)
-            if len(self._cache) > 64:
-                self._cache.clear()
-            self._cache[key] = entry
-        m1, m2, R, f, c, n = entry
-        img = cv2.remap(frame[y0:y1], m1, m2, cv2.INTER_LINEAR,
-                        borderMode=cv2.BORDER_WRAP)
-        return img, RenderGeom(projection, eye, R=R, f=f, c=c, erp_w=w,
-                               erp_h=eh, row0=y0, size=(n, n))
+        eye_first_row, eye_end_row = eye_rows(projection, eye, frame_height)
+        eye_height = eye_end_row - eye_first_row
 
-    def _build_maps(self, w, h, view, max_side):
-        t = np.tan(np.radians(self.fov_deg) / 2)
-        f = w / (2 * np.pi)              # same angular density as the ERP
-        n = int(round(2 * f * t))
-        if max_side and n > max_side:
-            n = max_side
-            f = n / (2 * t)
-        c = (n - 1) / 2.0
-        R = view_rotation(view)
-        xs, ys = np.meshgrid(np.arange(n), np.arange(n))
-        rays = np.stack([(xs - c) / f, (ys - c) / f, np.ones_like(xs, float)],
-                        axis=-1) @ R.T
-        uv = rays_to_erp_pixels(rays, w, h).astype(np.float32)
-        m1, m2 = cv2.convertMaps(uv[..., 0], uv[..., 1], cv2.CV_16SC2)
-        return m1, m2, R, f, c, n
+        cache_key = (frame_width, eye_height, view, max_side,
+                     self.field_of_view_deg)
+        table = self._table_cache.get(cache_key)
+        if table is None:
+            table = self._build_remap_table(frame_width, eye_height, view,
+                                            max_side)
+            if len(self._table_cache) > 64:
+                self._table_cache.clear()
+            self._table_cache[cache_key] = table
+
+        eye_image = frame[eye_first_row:eye_end_row]
+        view_image = cv2.remap(eye_image, table.map_x, table.map_y,
+                               cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+        geometry = ViewGeometry(
+            projection=projection,
+            eye=eye,
+            view_size_px=table.view_size_px,
+            rotation_view_to_panorama=table.rotation_view_to_panorama,
+            focal_px=table.focal_px,
+            centre_px=table.centre_px,
+            panorama_width=frame_width,
+            panorama_height=eye_height,
+            eye_first_row=eye_first_row,
+        )
+        return view_image, geometry
+
+    @staticmethod
+    def _render_perspective(frame, projection, eye, max_side):
+        frame_height, frame_width = frame.shape[:2]
+        longest_side = max(frame_width, frame_height)
+        scale = 1.0
+        image = frame
+        if max_side and longest_side > max_side:
+            scale = max_side / longest_side
+            new_size = (round(frame_width * scale), round(frame_height * scale))
+            image = cv2.resize(frame, new_size, interpolation=cv2.INTER_AREA)
+        geometry = ViewGeometry(projection=projection, eye=eye,
+                                view_size_px=max(image.shape[:2]), scale=scale)
+        return image, geometry
+
+    def _build_remap_table(self, panorama_width, panorama_height, view,
+                           max_side) -> _RemapTable:
+        tan_half_fov = np.tan(np.radians(self.field_of_view_deg) / 2)
+        # same number of pixels per degree as the panorama
+        focal_px = panorama_width / (2 * np.pi)
+        view_size_px = int(round(2 * focal_px * tan_half_fov))
+        if max_side and view_size_px > max_side:
+            view_size_px = max_side
+            focal_px = view_size_px / (2 * tan_half_fov)
+        centre_px = (view_size_px - 1) / 2.0
+        rotation = view_to_panorama_rotation(view)
+
+        columns, rows = np.meshgrid(np.arange(view_size_px),
+                                    np.arange(view_size_px))
+        x = (columns - centre_px) / focal_px
+        y = (rows - centre_px) / focal_px
+        z = np.ones_like(x, dtype=float)
+        rays_in_view = np.stack([x, y, z], axis=-1)
+        rays_in_panorama = rays_in_view @ rotation.T
+
+        panorama_pixels = rays_to_panorama_pixels(
+            rays_in_panorama, panorama_width, panorama_height).astype(np.float32)
+        map_x, map_y = cv2.convertMaps(panorama_pixels[..., 0],
+                                       panorama_pixels[..., 1], cv2.CV_16SC2)
+        return _RemapTable(map_x, map_y, rotation, focal_px, centre_px,
+                           view_size_px)
 
 
-# ── source pixels -> rays ────────────────────────────────────────────────────
+# ── frame pixels -> rays ─────────────────────────────────────────────────────
 
-def source_to_rays(pts: np.ndarray, projection: str, eye: str,
-                   frame_size: tuple[int, int],
-                   K: np.ndarray | None = None,
-                   dist: np.ndarray | None = None) -> np.ndarray:
-    """(N,2) pixels of the saved frame -> (N,3) unit rays in camera frame."""
-    pts = np.asarray(pts, np.float64).reshape(-1, 2)
-    w, h = frame_size
+def frame_pixels_to_rays(frame_pixels: np.ndarray, projection: str, eye: str,
+                         frame_size: tuple[int, int],
+                         camera_matrix: np.ndarray | None = None,
+                         distortion_coefficients: np.ndarray | None = None
+                         ) -> np.ndarray:
+    """(N, 2) pixels of the saved frame -> (N, 3) unit rays, camera frame.
+
+    A perspective camera needs its intrinsics (camera matrix + distortion).
+    """
+    frame_pixels = np.asarray(frame_pixels, np.float64).reshape(-1, 2)
+    frame_width, frame_height = frame_size
+
     if is_panorama(projection):
-        y0, y1 = eye_rows(projection, eye, h)
-        local = pts.copy()
-        local[:, 1] -= y0
-        return erp_pixels_to_rays(local, w, y1 - y0)
-    if K is None:
+        eye_first_row, eye_end_row = eye_rows(projection, eye, frame_height)
+        pixels_in_eye = frame_pixels.copy()
+        pixels_in_eye[:, 1] = pixels_in_eye[:, 1] - eye_first_row
+        return panorama_pixels_to_rays(pixels_in_eye, frame_width,
+                                       eye_end_row - eye_first_row)
+
+    if camera_matrix is None:
         raise ValueError("perspective camera needs intrinsics")
-    und = cv2.undistortPoints(pts.reshape(-1, 1, 2), K,
-                              None if dist is None else dist).reshape(-1, 2)
-    rays = np.column_stack([und, np.ones(len(und))])
+    undistorted = cv2.undistortPoints(frame_pixels.reshape(-1, 1, 2),
+                                      camera_matrix, distortion_coefficients)
+    undistorted = undistorted.reshape(-1, 2)
+    rays = np.column_stack([undistorted, np.ones(len(undistorted))])
     return rays / np.linalg.norm(rays, axis=1, keepdims=True)
 
 
 # ── pose from rays ───────────────────────────────────────────────────────────
 
-def _frame_around(axis: np.ndarray) -> np.ndarray:
-    """Rotation whose 3rd row is `axis` (maps axis onto +Z)."""
-    z = axis / np.linalg.norm(axis)
-    helper = np.array([0.0, 1.0, 0.0]) if abs(z[1]) < 0.9 else np.array([1.0, 0, 0])
-    x = np.cross(helper, z)
-    x /= np.linalg.norm(x)
-    y = np.cross(z, x)
-    return np.vstack([x, y, z])
+def rotation_that_points_z_at(direction: np.ndarray) -> np.ndarray:
+    """Rotation that turns `direction` into the +Z axis."""
+    new_z = direction / np.linalg.norm(direction)
+    if abs(new_z[1]) < 0.9:
+        helper = np.array([0.0, 1.0, 0.0])
+    else:
+        helper = np.array([1.0, 0.0, 0.0])
+    new_x = np.cross(helper, new_z)
+    new_x = new_x / np.linalg.norm(new_x)
+    new_y = np.cross(new_z, new_x)
+    return np.vstack([new_x, new_y, new_z])
 
 
-def solve_pose(obj_pts: np.ndarray, rays: np.ndarray
+def solve_pose(board_points: np.ndarray, rays: np.ndarray
                ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Board pose from 3D board points and observed unit rays.
+    """Board pose from board corner positions and the rays that see them.
 
-    Works for any central camera (pinhole after undistortion, panorama).
-    Returns (R, t, rms_angle_rad) with X_cam = R @ X_board + t.
+    Works for any camera with a single centre (pinhole after undistortion,
+    or panorama). The rays are first turned so that their average points
+    along Z, which makes them usable by cv2.solvePnP as normalized pixels.
+
+    Returns (rotation_board_to_camera, translation_board_to_camera,
+    rms_error_rad) so that  point_in_camera = rotation @ point_on_board
+    + translation.
     """
-    obj = np.asarray(obj_pts, np.float64).reshape(-1, 3)
+    board_points = np.asarray(board_points, np.float64).reshape(-1, 3)
     rays = np.asarray(rays, np.float64).reshape(-1, 3)
-    Ra = _frame_around(rays.mean(axis=0))
-    r = rays @ Ra.T
-    if np.any(r[:, 2] < 0.15):
+
+    rotation_to_mean_direction = rotation_that_points_z_at(rays.mean(axis=0))
+    turned_rays = rays @ rotation_to_mean_direction.T
+    if np.any(turned_rays[:, 2] < 0.15):
         raise ValueError("pattern spans too wide an angle")
-    img = (r[:, :2] / r[:, 2:3]).reshape(-1, 1, 2)
-    K = np.eye(3)
-    ok, rvec, tvec = cv2.solvePnP(obj.reshape(-1, 1, 3), img, K, None,
-                                  flags=cv2.SOLVEPNP_IPPE)
-    if not ok:
-        ok, rvec, tvec = cv2.solvePnP(obj.reshape(-1, 1, 3), img, K, None,
-                                      flags=cv2.SOLVEPNP_ITERATIVE)
-    if not ok:
+    normalized_pixels = turned_rays[:, :2] / turned_rays[:, 2:3]
+    normalized_pixels = normalized_pixels.reshape(-1, 1, 2)
+    points_3d = board_points.reshape(-1, 1, 3)
+    identity_matrix = np.eye(3)
+
+    found, rotation_vector, translation_vector = cv2.solvePnP(
+        points_3d, normalized_pixels, identity_matrix, None,
+        flags=cv2.SOLVEPNP_IPPE)
+    if not found:
+        found, rotation_vector, translation_vector = cv2.solvePnP(
+            points_3d, normalized_pixels, identity_matrix, None,
+            flags=cv2.SOLVEPNP_ITERATIVE)
+    if not found:
         raise ValueError("solvePnP failed")
-    rvec, tvec = cv2.solvePnPRefineLM(obj.reshape(-1, 1, 3), img, K, None,
-                                      rvec, tvec)
-    Rr, _ = cv2.Rodrigues(rvec)
-    R = Ra.T @ Rr
-    t = Ra.T @ tvec.reshape(3)
-    pred = obj @ R.T + t
-    pred /= np.linalg.norm(pred, axis=1, keepdims=True)
-    ang = np.arccos(np.clip(np.sum(pred * rays, axis=1), -1, 1))
-    return R, t, float(np.sqrt(np.mean(ang ** 2)))
+    rotation_vector, translation_vector = cv2.solvePnPRefineLM(
+        points_3d, normalized_pixels, identity_matrix, None,
+        rotation_vector, translation_vector)
+
+    # back from the turned frame to the camera frame
+    rotation_in_turned_frame, _ = cv2.Rodrigues(rotation_vector)
+    rotation_board_to_camera = rotation_to_mean_direction.T @ rotation_in_turned_frame
+    translation_board_to_camera = (rotation_to_mean_direction.T
+                                   @ translation_vector.reshape(3))
+
+    # error = angle between each observed ray and the predicted one
+    predicted = board_points @ rotation_board_to_camera.T + translation_board_to_camera
+    predicted = predicted / np.linalg.norm(predicted, axis=1, keepdims=True)
+    cosines = np.clip(np.sum(predicted * rays, axis=1), -1, 1)
+    angle_errors = np.arccos(cosines)
+    rms_error_rad = float(np.sqrt(np.mean(angle_errors ** 2)))
+    return rotation_board_to_camera, translation_board_to_camera, rms_error_rad

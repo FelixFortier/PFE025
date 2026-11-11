@@ -601,6 +601,7 @@ class MainWindow(QMainWindow):
         self._flash_history: list[dict] = []
         self._flash_reject_streak: int = 0
         self._cam_name_by_id = {c.camera_id: c.name for c in self.runtime.streams}
+        self._calibration_window = None   # geometric calibration window, if open
 
         self._build_ui()
         self._start_timers()
@@ -1765,35 +1766,32 @@ class MainWindow(QMainWindow):
     # ── Geometric calibration ────────────────────────────────────────────────
 
     def _on_calibration(self):
-        win = getattr(self, "_calib_window", None)
-        if win is not None:
-            try:
-                win.showNormal()
-                win.raise_()
-                win.activateWindow()
-                return
-            except RuntimeError:        # already deleted by Qt
-                pass
-        configs = getattr(self.runtime, "configs", {}) or {}
-        model_of = {c["id"]: c.get("model") for c in configs.get("cameras", [])}
-        projections = {
-            cam.camera_id: config.get_model_attribute(
-                configs, model_of.get(cam.camera_id), "projection")
-            for cam in self.runtime.streams
-        } if configs else {}
-        win = CalibrationWindow(self.runtime.streams, projections, self)
-        win.destroyed.connect(lambda *_: setattr(self, "_calib_window", None))
-        self._calib_window = win
-        win.show()
+        # Only one calibration window: bring the open one to the front.
+        if self._calibration_window is not None:
+            self._calibration_window.showNormal()
+            self._calibration_window.raise_()
+            self._calibration_window.activateWindow()
+            return
+
+        # projection of each camera = "projection" attribute of its model
+        projections = {}
+        for camera in self.runtime.streams:
+            projection = config.get_model_attribute(
+                self.runtime.configs, camera.model, "projection")
+            projections[camera.camera_id] = projection
+
+        self._calibration_window = CalibrationWindow(
+            self.runtime.streams, projections, self)
+        self._calibration_window.destroyed.connect(self._on_calibration_window_closed)
+        self._calibration_window.show()
+
+    def _on_calibration_window_closed(self):
+        self._calibration_window = None
 
     def _close_calibration_window(self):
-        win = getattr(self, "_calib_window", None)
-        self._calib_window = None
-        if win is not None:
-            try:
-                win.close()
-            except RuntimeError:
-                pass
+        if self._calibration_window is not None:
+            self._calibration_window.close()
+            self._calibration_window = None
 
     def rebuild_graph_state(self):
 

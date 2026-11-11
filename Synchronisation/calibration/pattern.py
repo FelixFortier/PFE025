@@ -1,13 +1,15 @@
 """
-pattern.py – Checkerboard pattern definition and detection.
+pattern.py – Checkerboard definition and detection.
 
-Board frame convention (same as OpenCV / the old MATLAB code):
-  origin = first inner corner, X along a row of `cols` corners,
-  Y along a column of `rows` corners, Z pointing *into* the board.
+Board frame convention (same as OpenCV and the old MATLAB code):
+  origin = first inner corner,
+  X along a row of `cols` corners,
+  Y along a column of `rows` corners,
+  Z pointing into the board.
   Units: metres.
 """
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -24,91 +26,114 @@ class PatternSpec:
         return (self.cols, self.rows)
 
     @property
-    def n_corners(self) -> int:
+    def corner_count(self) -> int:
         return self.cols * self.rows
 
-    def object_points(self) -> np.ndarray:
-        """(N, 3) float32 board coordinates in metres."""
-        s = self.square_mm / 1000.0
-        grid = np.mgrid[0:self.cols, 0:self.rows].T.reshape(-1, 2)
-        pts = np.zeros((self.n_corners, 3), np.float32)
-        pts[:, :2] = grid * s
-        return pts
+    def board_points(self) -> np.ndarray:
+        """Position of every inner corner on the board, (N, 3), in metres."""
+        square_m = self.square_mm / 1000.0
+        board_points = np.zeros((self.corner_count, 3), np.float32)
+        index = 0
+        for row in range(self.rows):
+            for col in range(self.cols):
+                board_points[index, 0] = col * square_m
+                board_points[index, 1] = row * square_m
+                index += 1
+        return board_points
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {"cols": self.cols, "rows": self.rows,
+                "square_mm": self.square_mm}
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> "PatternSpec":
-        if not d:
+    def from_dict(cls, values: dict | None) -> "PatternSpec":
+        if not values:
             return cls()
-        return cls(int(d.get("cols", 11)), int(d.get("rows", 7)),
-                   float(d.get("square_mm", 148.0)))
+        return cls(cols=int(values.get("cols", 11)),
+                   rows=int(values.get("rows", 7)),
+                   square_mm=float(values.get("square_mm", 148.0)))
 
 
-def _to_gray(img: np.ndarray) -> np.ndarray:
-    if img.ndim == 3:
-        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    return img
+def _to_gray(image: np.ndarray) -> np.ndarray:
+    if image.ndim == 3:
+        return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    return image
 
 
-def _canonical_order(corners: np.ndarray) -> np.ndarray:
-    """Remove the 180° ordering ambiguity of a symmetric board.
+def _put_origin_on_top(corners: np.ndarray) -> np.ndarray:
+    """Removes the 180° ordering ambiguity of a symmetric board.
 
     With an odd x odd number of inner corners (e.g. 11 x 7), the detector
     can return the corners starting from either end. To get the same board
-    origin in every camera we keep the order whose first corner is *above*
-    the last one in the image. This assumes the cameras are roughly upright
-    and the board is on a wall (see README notes in parameter_engine.py).
+    origin in every camera, we keep the order whose first corner is higher
+    in the image than the last one. This assumes the cameras are roughly
+    upright and the board is on a wall.
     """
     corners = np.asarray(corners, np.float32).reshape(-1, 1, 2)
-    if corners[0, 0, 1] > corners[-1, 0, 1]:
+    first_corner_y = corners[0, 0, 1]
+    last_corner_y = corners[-1, 0, 1]
+    if first_corner_y > last_corner_y:
         corners = corners[::-1].copy()
     return corners
 
 
-def detect_fast(img: np.ndarray, spec: PatternSpec) -> np.ndarray | None:
-    """Fast detection used for the live status. Returns (N,1,2) or None."""
-    gray = _to_gray(img)
-    ok, corners = cv2.findChessboardCornersSB(
-        gray, spec.size, cv2.CALIB_CB_NORMALIZE_IMAGE)
-    if not ok or corners is None or len(corners) != spec.n_corners:
+def detect_fast(image: np.ndarray, board: PatternSpec) -> np.ndarray | None:
+    """Fast detection used for the live status.
+
+    Returns the corners as an (N, 1, 2) array, or None if not found.
+    """
+    gray = _to_gray(image)
+    found, corners = cv2.findChessboardCornersSB(
+        gray, board.size, cv2.CALIB_CB_NORMALIZE_IMAGE)
+    if not found or corners is None:
         return None
-    return _canonical_order(corners.astype(np.float32))
+    if len(corners) != board.corner_count:
+        return None
+    return _put_origin_on_top(corners)
 
 
-def detect_precise(img: np.ndarray, spec: PatternSpec) -> np.ndarray | None:
+def detect_precise(image: np.ndarray, board: PatternSpec) -> np.ndarray | None:
     """Accurate detection used when a picture is captured.
 
-    Falls back to the fast detector + cornerSubPix refinement when the
-    accurate detector fails (e.g. motion blur).
+    If the accurate detector fails (e.g. motion blur), the fast detector is
+    used and its corners are refined with cornerSubPix.
     """
-    gray = _to_gray(img)
-    ok, corners = cv2.findChessboardCornersSB(
-        gray, spec.size,
-        cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE
-        | cv2.CALIB_CB_ACCURACY)
-    if ok and corners is not None and len(corners) == spec.n_corners:
-        return _canonical_order(corners.astype(np.float32))
-    hint = detect_fast(gray, spec)
-    if hint is None:
+    gray = _to_gray(image)
+    accurate_flags = (cv2.CALIB_CB_NORMALIZE_IMAGE
+                      | cv2.CALIB_CB_EXHAUSTIVE
+                      | cv2.CALIB_CB_ACCURACY)
+    found, corners = cv2.findChessboardCornersSB(gray, board.size,
+                                                 accurate_flags)
+    if found and corners is not None and len(corners) == board.corner_count:
+        return _put_origin_on_top(corners)
+
+    rough_corners = detect_fast(gray, board)
+    if rough_corners is None:
         return None
-    refined = hint.copy()
-    cv2.cornerSubPix(
-        gray, refined, (7, 7), (-1, -1),
-        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 40, 0.01))
-    return _canonical_order(refined)
+    refined_corners = rough_corners.copy()
+    stop_criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 40, 0.01)
+    cv2.cornerSubPix(gray, refined_corners, (7, 7), (-1, -1), stop_criteria)
+    return _put_origin_on_top(refined_corners)
 
 
-def draw(img: np.ndarray, spec: PatternSpec, corners: np.ndarray | None
-         ) -> np.ndarray:
-    """Draws the detected corners and the board outline in place."""
+def draw(image: np.ndarray, board: PatternSpec,
+         corners: np.ndarray | None) -> np.ndarray:
+    """Draws the corners, the board outline and the origin (red dot)."""
     if corners is None:
-        return img
-    cv2.drawChessboardCorners(img, spec.size, corners, True)
-    c = corners.reshape(spec.rows, spec.cols, 2)
-    outline = np.array([c[0, 0], c[0, -1], c[-1, -1], c[-1, 0]], np.int32)
-    cv2.polylines(img, [outline], True, (80, 220, 80), 3, cv2.LINE_AA)
-    cv2.circle(img, tuple(int(v) for v in c[0, 0]), 9, (0, 0, 255), -1,
-               cv2.LINE_AA)  # board origin
-    return img
+        return image
+    cv2.drawChessboardCorners(image, board.size, corners, True)
+
+    corner_grid = corners.reshape(board.rows, board.cols, 2)
+    top_left = corner_grid[0, 0]
+    top_right = corner_grid[0, -1]
+    bottom_right = corner_grid[-1, -1]
+    bottom_left = corner_grid[-1, 0]
+    outline = np.array([top_left, top_right, bottom_right, bottom_left],
+                       np.int32)
+    green = (80, 220, 80)
+    red = (0, 0, 255)
+    cv2.polylines(image, [outline], True, green, 3, cv2.LINE_AA)
+
+    origin = (int(top_left[0]), int(top_left[1]))
+    cv2.circle(image, origin, 9, red, -1, cv2.LINE_AA)
+    return image

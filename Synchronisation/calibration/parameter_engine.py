@@ -1,27 +1,28 @@
 """
 parameter_engine.py – ParameterFindingEngine.
 
-Finds intrinsic and extrinsic parameters of the cameras already streamed
-by the app, from a checkerboard shown to them. No Qt dependency.
+Finds the intrinsic and extrinsic parameters of the cameras already
+streamed by the app, from a checkerboard shown to them. No Qt dependency.
 
 Workflow
 --------
 * A low-priority background loop checks every camera for the pattern
-  (~1 Hz per camera, faster for the camera/view selected in the UI).
+  (about once per second per camera, faster for the camera/view selected
+  in the window).
 * Intrinsic captures (perspective cameras only): many pictures of one
-  camera, board tilted in different ways -> focal length, principal point
-  and distortion (cv2.calibrateCamera, 3 radial coeffs, no tangential:
-  same model as the old MATLAB code).
+  camera with the board tilted in different ways. They give the focal
+  length, principal point and distortion (cv2.calibrateCamera, 3 radial
+  coefficients, no tangential: same model as the old MATLAB code).
 * Extrinsic captures: one click saves a frame from every camera that sees
-  the board. The board must stay STILL (ideally on a wall) during all
-  extrinsic captures. Every camera's pose is expressed in the board frame.
+  the board. The board must stay STILL (ideally on a wall) during all the
+  extrinsic captures. Every camera position is expressed in the board frame.
 * Panoramas need no intrinsics. Stereo panoramas (Suometry) use both eyes
   together, which mostly cancels the omnistereo offset of each eye.
 
 Board frame: origin = first inner corner (red dot in the preview), X along
 a row of `cols` corners, Y along a column, Z into the board. Metres.
-Odd x odd boards (11 x 7) are symmetric: the corner order is chosen so the
-origin is the corner that appears *higher* in the image, which assumes
+An odd x odd board (11 x 7) looks the same when turned 180°: the origin is
+taken as the corner that appears higher in the image, which assumes
 roughly upright cameras and a board on a wall.
 
 Everything is saved in calibration_data/calibration.json, with pictures in
@@ -43,37 +44,44 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import pattern as pat
+from . import pattern
 from .pattern import PatternSpec
-from .views import (PERSPECTIVE, ViewRenderer, eyes_for, is_panorama,
-                    normalize_projection, solve_pose, source_to_rays,
+from .views import (ViewRenderer, eyes_for, frame_pixels_to_rays,
+                    is_panorama, normalize_projection, solve_pose,
                     view_by_name, views_for)
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "calibration_data"
 
 MIN_INTRINSIC_PICTURES = 10
-DETECT_MAX_SIDE = 960         # resolution of the preview / focus detection
-STATUS_MAX_SIDE = 720         # resolution of the background status check
-CAMERA_PERIOD_S = 1.0         # background check period per camera
-FOCUS_PERIOD_S = 0.3          # check period of the selected camera/view
-STATUS_TTL_S = 3.0            # a detection older than this is "unknown"
-SPREAD_WARN_M = 0.05          # warn if captures disagree by more than this
+PREVIEW_MAX_SIDE = 960         # size of the preview and the selected-view check
+BACKGROUND_MAX_SIDE = 720      # size used by the background check
+CAMERA_CHECK_PERIOD_S = 1.0    # every camera is checked this often
+SELECTED_CHECK_PERIOD_S = 0.3  # the selected camera/view is checked this often
+DETECTION_EXPIRY_S = 3.0       # older detection results count as unknown
+DISAGREEMENT_WARNING_M = 0.05  # warn if captures disagree by more than this
 
 
 def _lower_thread_priority():
-    """Best effort: make the detection threads yield to the decoders."""
+    """Best effort: lets the video decoders run before the detection."""
     try:
         if os.name == "nt":
-            k32 = ctypes.windll.kernel32
-            k32.SetThreadPriority(k32.GetCurrentThread(), -1)  # BELOW_NORMAL
+            kernel32 = ctypes.windll.kernel32
+            below_normal = -1
+            kernel32.SetThreadPriority(kernel32.GetCurrentThread(), below_normal)
         else:
             os.nice(5)
     except Exception:
         pass
 
 
-def _now_id() -> str:
-    return datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+def _new_id() -> str:
+    """Id based on the current time, e.g. 20261112_153012_123."""
+    now = datetime.datetime.now()
+    return now.strftime("%Y%m%d_%H%M%S_") + now.strftime("%f")[:3]
+
+
+def _now_text() -> str:
+    return datetime.datetime.now().isoformat(timespec="seconds")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -82,53 +90,69 @@ def _now_id() -> str:
 
 @dataclass
 class Detection:
-    eye: str               # "mono" | "left" | "right"
-    view: str              # view in which it was found
-    points: np.ndarray     # (N,2) pixels of the saved frame
+    eye: str                   # "mono", "left" or "right"
+    view: str                  # name of the view it was found in
+    corner_pixels: np.ndarray  # (N, 2) corner positions in the saved frame
 
-    def to_dict(self):
-        return {"eye": self.eye, "view": self.view,
-                "points": np.round(self.points, 3).tolist()}
+    def to_dict(self) -> dict:
+        return {"eye": self.eye,
+                "view": self.view,
+                "corner_pixels": np.round(self.corner_pixels, 3).tolist()}
 
     @classmethod
-    def from_dict(cls, d):
-        return cls(d["eye"], d["view"], np.asarray(d["points"], np.float64))
+    def from_dict(cls, values: dict) -> "Detection":
+        corner_pixels = np.asarray(values["corner_pixels"], np.float64)
+        return cls(values["eye"], values["view"], corner_pixels)
 
 
 @dataclass
 class Capture:
     id: str
-    mode: str              # "intrinsic" | "extrinsic"
+    mode: str                     # "intrinsic" or "extrinsic"
     camera_id: str
     camera_name: str
-    image: str             # path relative to the data dir
-    image_size: tuple[int, int]
+    image_path: str               # relative to the data folder
+    image_size_px: tuple[int, int]  # (width, height)
     timestamp: float
     detections: list[Detection] = field(default_factory=list)
-    group: str = ""        # extrinsic: id of the click that made it
+    click_id: str = ""            # extrinsic: same for all cameras of one click
 
-    def to_dict(self):
-        return {"id": self.id, "mode": self.mode, "camera_id": self.camera_id,
-                "camera_name": self.camera_name, "image": self.image,
-                "image_size": list(self.image_size),
-                "timestamp": self.timestamp, "group": self.group,
-                "detections": [d.to_dict() for d in self.detections]}
+    def to_dict(self) -> dict:
+        detections = []
+        for detection in self.detections:
+            detections.append(detection.to_dict())
+        return {"id": self.id,
+                "mode": self.mode,
+                "camera_id": self.camera_id,
+                "camera_name": self.camera_name,
+                "image_path": self.image_path,
+                "image_size_px": list(self.image_size_px),
+                "timestamp": self.timestamp,
+                "click_id": self.click_id,
+                "detections": detections}
 
     @classmethod
-    def from_dict(cls, d):
-        return cls(d["id"], d["mode"], d["camera_id"],
-                   d.get("camera_name", d["camera_id"]), d["image"],
-                   tuple(d["image_size"]), d.get("timestamp", 0.0),
-                   [Detection.from_dict(x) for x in d.get("detections", [])],
-                   d.get("group", ""))
+    def from_dict(cls, values: dict) -> "Capture":
+        detections = []
+        for detection_values in values.get("detections", []):
+            detections.append(Detection.from_dict(detection_values))
+        return cls(id=values["id"],
+                   mode=values["mode"],
+                   camera_id=values["camera_id"],
+                   camera_name=values.get("camera_name", values["camera_id"]),
+                   image_path=values["image_path"],
+                   image_size_px=tuple(values["image_size_px"]),
+                   timestamp=values.get("timestamp", 0.0),
+                   detections=detections,
+                   click_id=values.get("click_id", ""))
 
 
 @dataclass
-class ViewStatus:
+class ViewDetectionResult:
     found: bool
-    corners: np.ndarray | None     # in the coordinates of the render below
-    t: float
-    size: int = 0                  # long side of the render it was found in
+    corners: np.ndarray | None   # in pixels of the image it was found in
+    checked_at: float            # time.monotonic()
+    render_size: int = 0         # longest side of that image
 
 
 @dataclass
@@ -139,7 +163,7 @@ class CameraEntry:
     projection: str
     last_check: float = 0.0
     has_frame: bool = False
-    views: dict[str, ViewStatus] = field(default_factory=dict)
+    detection_by_view: dict[str, ViewDetectionResult] = field(default_factory=dict)
 
     @property
     def is_panorama(self) -> bool:
@@ -147,9 +171,9 @@ class CameraEntry:
 
 
 @dataclass
-class CalibPlan:
-    used: list[tuple[str, str]]      # (camera name, detail)
-    skipped: list[tuple[str, str]]   # (camera name, reason)
+class CalibrationPlan:
+    cameras_used: list[tuple[str, str]]     # (camera name, detail)
+    cameras_skipped: list[tuple[str, str]]  # (camera name, reason)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -162,492 +186,648 @@ class ParameterFindingEngine:
                  data_dir: Path | str = DEFAULT_DATA_DIR):
         self.data_dir = Path(data_dir)
         self.json_path = self.data_dir / "calibration.json"
-        self.cameras: list[CameraEntry] = [
-            CameraEntry(s, s.camera_id, s.name,
-                        normalize_projection(projections.get(s.camera_id)))
-            for s in streams
-        ]
-        self._by_id = {c.camera_id: c for c in self.cameras}
 
-        self.pattern = PatternSpec()
+        self.cameras: list[CameraEntry] = []
+        self._camera_by_id: dict[str, CameraEntry] = {}
+        for stream in streams:
+            projection = normalize_projection(projections.get(stream.camera_id))
+            camera = CameraEntry(stream, stream.camera_id, stream.name, projection)
+            self.cameras.append(camera)
+            self._camera_by_id[camera.camera_id] = camera
+
+        self.board = PatternSpec()
         self.captures: list[Capture] = []
-        self.results: dict[str, dict] = {}     # camera_id -> parameters
+        self.parameters: dict[str, dict] = {}   # camera_id -> results
+
         self._lock = threading.RLock()
         self._renderer = ViewRenderer()
-        self._focus: tuple[str, str] | None = None
-        self._last_focus_check = 0.0
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._pool: ThreadPoolExecutor | None = None
+        self._selected_camera_id: str | None = None
+        self._selected_view_name: str | None = None
+        self._last_selected_check = 0.0
+        self._stop_event = threading.Event()
+        self._scheduler_thread: threading.Thread | None = None
+        self._detection_pool: ThreadPoolExecutor | None = None
         self.load()
 
-    # ── persistence ─────────────────────────────────────────────────────────
+    # ── saving and loading ──────────────────────────────────────────────────
 
     def load(self):
         if not self.json_path.exists():
             return
         try:
             data = json.loads(self.json_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            print(f"[Calib] cannot read {self.json_path}: {exc}", flush=True)
+        except Exception as error:
+            print(f"[Calib] cannot read {self.json_path}: {error}", flush=True)
             return
         with self._lock:
-            self.pattern = PatternSpec.from_dict(data.get("pattern"))
-            self.captures = [Capture.from_dict(c)
-                             for c in data.get("captures", [])
-                             if (self.data_dir / c["image"]).exists()]
-            self.results = data.get("cameras", {})
+            self.board = PatternSpec.from_dict(data.get("pattern"))
+            self.parameters = data.get("cameras", {})
+            self.captures = []
+            for capture_values in data.get("captures", []):
+                image_file = self.data_dir / capture_values["image_path"]
+                if image_file.exists():
+                    self.captures.append(Capture.from_dict(capture_values))
 
     def save(self):
         with self._lock:
+            captures = []
+            for capture in self.captures:
+                captures.append(capture.to_dict())
             data = {
-                "version": 1,
-                "updated": datetime.datetime.now().isoformat(timespec="seconds"),
+                "version": 2,
+                "updated": _now_text(),
                 "units": "metres",
-                "board_frame": "origin = first inner corner (red dot), X along "
-                               "a row of 'cols' corners, Y along a column, "
-                               "Z into the board",
-                "camera_frame": "X right, Y down, Z forward (panorama: "
-                                "forward = image centre, up = top row)",
-                "pattern": self.pattern.to_dict(),
-                "cameras": self.results,
-                "captures": [c.to_dict() for c in self.captures],
+                "board_frame": "origin = first inner corner (red dot), "
+                               "X along a row of 'cols' corners, "
+                               "Y along a column, Z into the board",
+                "camera_frame": "X right, Y down, Z forward. Panorama: "
+                                "forward = image centre, up = top row",
+                "pattern": self.board.to_dict(),
+                "cameras": self.parameters,
+                "captures": captures,
             }
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.json_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, self.json_path)
+        # write to a temporary file first so a crash never leaves half a file
+        temporary_path = self.json_path.with_suffix(".tmp")
+        temporary_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(temporary_path, self.json_path)
 
-    # ── pattern ─────────────────────────────────────────────────────────────
+    # ── board settings ──────────────────────────────────────────────────────
 
     def can_change_pattern(self) -> bool:
-        return not self.captures
+        """The board can only be changed while there are no captures."""
+        return len(self.captures) == 0
 
-    def set_pattern(self, spec: PatternSpec) -> bool:
+    def set_pattern(self, board: PatternSpec) -> bool:
         with self._lock:
-            if self.captures:
+            if not self.can_change_pattern():
                 return False
-            self.pattern = spec
-            for cam in self.cameras:
-                cam.views.clear()
+            self.board = board
+            for camera in self.cameras:
+                camera.detection_by_view.clear()
         return True
 
     # ── background detection ────────────────────────────────────────────────
 
     def start(self):
-        if self._thread is not None:
+        if self._scheduler_thread is not None:
             return
-        self._stop.clear()
-        self._pool = ThreadPoolExecutor(2, thread_name_prefix="CalibDetect",
-                                        initializer=_lower_thread_priority)
-        self._thread = threading.Thread(target=self._loop, daemon=True,
-                                        name="CalibScheduler")
-        self._thread.start()
+        self._stop_event.clear()
+        self._detection_pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="CalibDetect",
+            initializer=_lower_thread_priority)
+        self._scheduler_thread = threading.Thread(
+            target=self._scheduler_loop, daemon=True, name="CalibScheduler")
+        self._scheduler_thread.start()
 
     def stop(self):
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3)
-            self._thread = None
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-            self._pool = None
+        self._stop_event.set()
+        if self._scheduler_thread is not None:
+            self._scheduler_thread.join(timeout=3)
+            self._scheduler_thread = None
+        if self._detection_pool is not None:
+            self._detection_pool.shutdown(wait=False, cancel_futures=True)
+            self._detection_pool = None
 
-    def set_focus(self, camera_id: str | None, view_name: str | None = None):
-        cam = self._by_id.get(camera_id) if camera_id else None
-        if cam is None:
-            self._focus = None
+    def set_selected(self, camera_id: str | None, view_name: str | None = None):
+        """Camera and view shown in the preview: checked more often."""
+        camera = self._camera_by_id.get(camera_id)
+        if camera is None:
+            self._selected_camera_id = None
+            self._selected_view_name = None
             return
-        view = view_by_name(cam.projection, view_name or "").name
-        self._focus = (camera_id, view)
-        self._last_focus_check = 0.0
+        self._selected_camera_id = camera_id
+        self._selected_view_name = view_by_name(camera.projection,
+                                                view_name or "").name
+        self._last_selected_check = 0.0
 
-    def _loop(self):
+    def _scheduler_loop(self):
+        """Starts detection jobs. At most one job for the selected view and
+        one background job run at the same time, so the selected view never
+        waits behind a queue of background jobs."""
         _lower_thread_priority()
-        pending: dict = {}
-        while not self._stop.is_set():
+        selected_job = None
+        background_job = None
+        while not self._stop_event.is_set():
             now = time.monotonic()
-            # selected camera/view
-            if self._focus and now - self._last_focus_check >= FOCUS_PERIOD_S \
-                    and "focus" not in pending:
-                cid, vname = self._focus
-                cam = self._by_id[cid]
-                pending["focus"] = self._pool.submit(
-                    self._check, cam, [view_by_name(cam.projection, vname)],
-                    DETECT_MAX_SIDE)
-                self._last_focus_check = now
-            # every camera, round robin, one at a time so that the focus
-            # check never waits behind a queue of background checks
-            if "bg" not in pending:
-                due = [c for c in self.cameras
-                       if now - c.last_check >= CAMERA_PERIOD_S]
-                if due:
-                    cam = min(due, key=lambda c: c.last_check)
-                    cam.last_check = now
-                    pending["bg"] = self._pool.submit(
-                        self._check, cam, list(views_for(cam.projection)),
-                        STATUS_MAX_SIDE)
-            for k in [k for k, f in pending.items() if f.done()]:
-                exc = pending.pop(k).exception()
-                if exc is not None:
-                    print(f"[Calib] detection error: {exc!r}", flush=True)
-            self._stop.wait(0.03)
 
-    def _latest(self, cam: CameraEntry) -> np.ndarray | None:
+            if selected_job is None or selected_job.done():
+                self._report_job_error(selected_job)
+                selected_job = None
+                if self._selected_camera_id is not None:
+                    if now - self._last_selected_check >= SELECTED_CHECK_PERIOD_S:
+                        selected_job = self._start_selected_check()
+                        self._last_selected_check = now
+
+            if background_job is None or background_job.done():
+                self._report_job_error(background_job)
+                background_job = None
+                camera = self._camera_waiting_longest(now)
+                if camera is not None:
+                    camera.last_check = now
+                    background_job = self._detection_pool.submit(
+                        self._detect_pattern_in_views, camera,
+                        views_for(camera.projection), BACKGROUND_MAX_SIDE)
+
+            self._stop_event.wait(0.03)
+
+    def _start_selected_check(self):
+        camera = self._camera_by_id[self._selected_camera_id]
+        view = view_by_name(camera.projection, self._selected_view_name)
+        return self._detection_pool.submit(
+            self._detect_pattern_in_views, camera, [view], PREVIEW_MAX_SIDE)
+
+    def _camera_waiting_longest(self, now: float) -> CameraEntry | None:
+        """Camera due for a check that waited the longest, or None."""
+        oldest_camera = None
+        for camera in self.cameras:
+            if now - camera.last_check < CAMERA_CHECK_PERIOD_S:
+                continue
+            if oldest_camera is None or camera.last_check < oldest_camera.last_check:
+                oldest_camera = camera
+        return oldest_camera
+
+    @staticmethod
+    def _report_job_error(job):
+        if job is None:
+            return
+        error = job.exception()
+        if error is not None:
+            print(f"[Calib] detection error: {error!r}", flush=True)
+
+    def _get_latest_frame(self, camera: CameraEntry) -> np.ndarray | None:
         try:
-            tf = cam.stream.latest_frame()
+            timestamped_frame = camera.stream.latest_frame()
         except Exception:
             return None
-        return None if tf is None or tf.frame is None else tf.frame
+        if timestamped_frame is None:
+            return None
+        return timestamped_frame.frame
 
-    def _check(self, cam: CameraEntry, views, max_side: int):
-        frame = self._latest(cam)
-        cam.has_frame = frame is not None
+    def _detect_pattern_in_views(self, camera: CameraEntry, views, max_side: int):
+        frame = self._get_latest_frame(camera)
+        camera.has_frame = frame is not None
         if frame is None:
             return
-        eye = eyes_for(cam.projection)[0]   # live status uses the first eye
-        spec = self.pattern
+        first_eye = eyes_for(camera.projection)[0]   # live check: one eye only
         for view in views:
-            if self._stop.is_set():
+            if self._stop_event.is_set():
                 return
-            img, _ = self._renderer.render(frame, cam.projection, view, eye,
-                                           max_side)
-            corners = pat.detect_fast(img, spec)
-            cam.views[view.name] = ViewStatus(corners is not None, corners,
-                                              time.monotonic(),
-                                              max(img.shape[:2]))
+            image, _ = self._renderer.render(frame, camera.projection, view,
+                                             first_eye, max_side)
+            corners = pattern.detect_fast(image, self.board)
+            camera.detection_by_view[view.name] = ViewDetectionResult(
+                found=corners is not None,
+                corners=corners,
+                checked_at=time.monotonic(),
+                render_size=max(image.shape[:2]))
 
-    # ── status for the UI ───────────────────────────────────────────────────
+    # ── state for the window ────────────────────────────────────────────────
 
     def camera(self, camera_id: str) -> CameraEntry | None:
-        return self._by_id.get(camera_id)
+        return self._camera_by_id.get(camera_id)
 
-    def camera_state(self, camera_id: str) -> str:
-        """'no_frame' | 'unknown' | 'found' | 'not_found'."""
-        cam = self._by_id[camera_id]
-        if not cam.has_frame and cam.last_check:
+    def camera_detection_state(self, camera_id: str) -> str:
+        """'no_frame', 'unknown', 'found' or 'not_found'."""
+        camera = self._camera_by_id[camera_id]
+        if camera.last_check and not camera.has_frame:
             return "no_frame"
-        fresh = self._fresh_views(cam)
-        if fresh is None:
+        recent_results = self._recent_detection_results(camera)
+        if not recent_results:
             return "unknown"
-        return "found" if any(fresh.values()) else "not_found"
+        if True in recent_results.values():
+            return "found"
+        return "not_found"
 
-    def view_states(self, camera_id: str) -> dict[str, bool]:
-        return self._fresh_views(self._by_id[camera_id]) or {}
+    def view_detection_states(self, camera_id: str) -> dict[str, bool]:
+        """{view name: pattern seen} for the recently checked views."""
+        return self._recent_detection_results(self._camera_by_id[camera_id])
 
-    def _fresh_views(self, cam) -> dict[str, bool] | None:
+    def _recent_detection_results(self, camera: CameraEntry) -> dict[str, bool]:
         now = time.monotonic()
-        st = {n: s.found for n, s in list(cam.views.items())
-              if now - s.t <= STATUS_TTL_S}
-        return st or None
+        recent_results = {}
+        for view_name, result in list(camera.detection_by_view.items()):
+            if now - result.checked_at <= DETECTION_EXPIRY_S:
+                recent_results[view_name] = result.found
+        return recent_results
 
-    def preview(self, camera_id: str, view_name: str
-                ) -> tuple[np.ndarray | None, bool]:
-        """Rendered view of the latest frame with the detection overlay."""
-        cam = self._by_id[camera_id]
-        frame = self._latest(cam)
+    def render_preview(self, camera_id: str, view_name: str
+                       ) -> tuple[np.ndarray | None, bool]:
+        """Latest frame of the view, with the detected board drawn on it.
+
+        Returns (image or None, pattern detected).
+        """
+        camera = self._camera_by_id[camera_id]
+        frame = self._get_latest_frame(camera)
         if frame is None:
             return None, False
-        view = view_by_name(cam.projection, view_name)
-        img, _ = self._renderer.render(frame, cam.projection, view,
-                                       eyes_for(cam.projection)[0],
-                                       DETECT_MAX_SIDE)
-        img = img.copy()
-        st = cam.views.get(view.name)
-        found = bool(st and st.found and time.monotonic() - st.t <= 1.0)
-        if found:
-            corners = st.corners * (max(img.shape[:2]) / st.size)
-            pat.draw(img, self.pattern, corners.astype(np.float32))
-        return img, found
+        view = view_by_name(camera.projection, view_name)
+        first_eye = eyes_for(camera.projection)[0]
+        image, _ = self._renderer.render(frame, camera.projection, view,
+                                         first_eye, PREVIEW_MAX_SIDE)
+        image = image.copy()
+
+        result = camera.detection_by_view.get(view.name)
+        if result is None or not result.found:
+            return image, False
+        if time.monotonic() - result.checked_at > 1.0:
+            return image, False
+        # the detection may come from a smaller image: rescale the corners
+        scale = max(image.shape[:2]) / result.render_size
+        corners = (result.corners * scale).astype(np.float32)
+        pattern.draw(image, self.board, corners)
+        return image, True
 
     # ── captures ────────────────────────────────────────────────────────────
 
-    def intrinsic_count(self, camera_id: str) -> int:
-        return sum(1 for c in self.captures
-                   if c.mode == "intrinsic" and c.camera_id == camera_id)
+    def intrinsic_picture_count(self, camera_id: str) -> int:
+        count = 0
+        for capture in self.captures:
+            if capture.mode == "intrinsic" and capture.camera_id == camera_id:
+                count += 1
+        return count
 
     def capture_intrinsic(self, camera_id: str) -> Capture | None:
-        """Picture of one perspective camera. Returns None if no pattern."""
-        cam = self._by_id[camera_id]
-        if cam.is_panorama:
+        """Picture of one perspective camera. None if no pattern found."""
+        camera = self._camera_by_id[camera_id]
+        if camera.is_panorama:
             raise ValueError("panoramas have no intrinsic calibration")
-        frame = self._latest(cam)
+        frame = self._get_latest_frame(camera)
         if frame is None:
             return None
         frame = frame.copy()
-        corners = pat.detect_precise(frame, self.pattern)
+        corners = pattern.detect_precise(frame, self.board)
         if corners is None:
             return None
-        return self._store(cam, "intrinsic", frame,
-                           [Detection("mono", "main", corners.reshape(-1, 2))])
+        detection = Detection("mono", "main", corners.reshape(-1, 2))
+        return self._save_capture(camera, "intrinsic", frame, [detection])
 
     def capture_extrinsic(self) -> list[Capture]:
-        """One frame from every camera that sees the pattern."""
-        group = _now_id()
-        # snapshot frames and live states first: detection below takes a
-        # few seconds and the states would expire meanwhile
-        frames = {c.camera_id: self._latest(c) for c in self.cameras}
-        states = {c.camera_id: self._fresh_views(c) for c in self.cameras}
-        out = []
-        for cam in self.cameras:
-            frame = frames[cam.camera_id]
+        """Saves a frame of every camera that sees the pattern."""
+        click_id = _new_id()
+        # Take the frames and the live results first: the precise detection
+        # below takes a few seconds and the live results would expire.
+        frames = {}
+        live_results = {}
+        for camera in self.cameras:
+            frames[camera.camera_id] = self._get_latest_frame(camera)
+            live_results[camera.camera_id] = self._recent_detection_results(camera)
+
+        saved_captures = []
+        for camera in self.cameras:
+            frame = frames[camera.camera_id]
             if frame is None:
                 continue
             frame = frame.copy()
-            dets = self._detect_full(cam, frame, states[cam.camera_id])
-            if dets:
-                out.append(self._store(cam, "extrinsic", frame, dets, group))
-        return out
+            detections = self._detect_pattern_precisely(
+                camera, frame, live_results[camera.camera_id])
+            if detections:
+                capture = self._save_capture(camera, "extrinsic", frame,
+                                             detections, click_id)
+                saved_captures.append(capture)
+        return saved_captures
 
-    def _detect_full(self, cam: CameraEntry, frame,
-                     states: dict[str, bool] | None) -> list[Detection]:
-        spec = self.pattern
-        if not cam.is_panorama:
-            c = pat.detect_precise(frame, spec)
-            return [] if c is None else [Detection("mono", "main", c.reshape(-1, 2))]
-        # views where the live check saw the board, plus views not checked
-        # recently (unknown); none at all -> the camera does not see it
-        states = states or {}
-        names = [v.name for v in views_for(cam.projection)
-                 if states.get(v.name, True)]
-        if self._focus and self._focus[0] == cam.camera_id \
-                and self._focus[1] not in names:
-            names.append(self._focus[1])
-        if not names:
+    def _detect_pattern_precisely(self, camera: CameraEntry, frame,
+                                  live_results: dict[str, bool]
+                                  ) -> list[Detection]:
+        """At most one detection per eye, in full-frame pixels."""
+        if not camera.is_panorama:
+            corners = pattern.detect_precise(frame, self.board)
+            if corners is None:
+                return []
+            return [Detection("mono", "main", corners.reshape(-1, 2))]
+
+        # Search the views where the live check saw the board, and the
+        # views not checked recently (unknown).
+        view_names = []
+        for view in views_for(camera.projection):
+            seen_or_unknown = live_results.get(view.name, True)
+            if seen_or_unknown:
+                view_names.append(view.name)
+        if camera.camera_id == self._selected_camera_id:
+            if self._selected_view_name not in view_names:
+                view_names.append(self._selected_view_name)
+        if not view_names:
             return []
-        dets = []
-        for eye in eyes_for(cam.projection):
-            best = None
-            for name in names:
-                view = view_by_name(cam.projection, name)
-                img, geom = self._renderer.render(frame, cam.projection, view,
-                                                  eye, None)
-                c = pat.detect_precise(img, spec)
-                if c is None:
-                    continue
-                # keep the view where the board is the most central
-                cpx = c.reshape(-1, 2)
-                d = np.linalg.norm(cpx.mean(axis=0) - geom.c)
-                if best is None or d < best[0]:
-                    best = (d, Detection(eye, name, geom.to_source(cpx)))
-            if best:
-                dets.append(best[1])
-        return dets
 
-    def _store(self, cam, mode, frame, dets, group="") -> Capture:
-        cid = _now_id()
-        rel = Path("images") / cam.camera_id / mode / f"{cid}.jpg"
-        path = self.data_dir / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        cap = Capture(cid, mode, cam.camera_id, cam.name, rel.as_posix(),
-                      (frame.shape[1], frame.shape[0]), time.time(), dets,
-                      group)
+        detections = []
+        for eye in eyes_for(camera.projection):
+            best_detection = None
+            best_distance_to_centre = None
+            for view_name in view_names:
+                view = view_by_name(camera.projection, view_name)
+                image, geometry = self._renderer.render(
+                    frame, camera.projection, view, eye, None)
+                corners = pattern.detect_precise(image, self.board)
+                if corners is None:
+                    continue
+                # if several views see the board, keep the one where it is
+                # the most central (least stretched)
+                corners_px = corners.reshape(-1, 2)
+                board_centre = corners_px.mean(axis=0)
+                distance_to_centre = np.linalg.norm(board_centre - geometry.centre_px)
+                if best_detection is None or distance_to_centre < best_distance_to_centre:
+                    frame_pixels = geometry.view_pixels_to_frame_pixels(corners_px)
+                    best_detection = Detection(eye, view_name, frame_pixels)
+                    best_distance_to_centre = distance_to_centre
+            if best_detection is not None:
+                detections.append(best_detection)
+        return detections
+
+    def _save_capture(self, camera, mode, frame, detections, click_id=""
+                      ) -> Capture:
+        capture_id = _new_id()
+        relative_path = Path("images") / camera.camera_id / mode / f"{capture_id}.jpg"
+        full_path = self.data_dir / relative_path
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(full_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+        frame_height, frame_width = frame.shape[:2]
+        capture = Capture(id=capture_id,
+                          mode=mode,
+                          camera_id=camera.camera_id,
+                          camera_name=camera.name,
+                          image_path=relative_path.as_posix(),
+                          image_size_px=(frame_width, frame_height),
+                          timestamp=time.time(),
+                          detections=detections,
+                          click_id=click_id)
         with self._lock:
-            self.captures.append(cap)
+            self.captures.append(capture)
         self.save()
-        return cap
+        return capture
 
     def delete_capture(self, capture_id: str):
         with self._lock:
-            cap = next((c for c in self.captures if c.id == capture_id), None)
-            if cap is None:
+            capture_to_delete = None
+            for capture in self.captures:
+                if capture.id == capture_id:
+                    capture_to_delete = capture
+            if capture_to_delete is None:
                 return
-            self.captures.remove(cap)
+            self.captures.remove(capture_to_delete)
         try:
-            (self.data_dir / cap.image).unlink()
+            (self.data_dir / capture_to_delete.image_path).unlink()
         except OSError:
             pass
         self.save()
 
     # ── intrinsic calibration ───────────────────────────────────────────────
 
-    def intrinsic_plan(self) -> CalibPlan:
-        used, skipped = [], []
-        for cam in self.cameras:
-            if cam.is_panorama:
+    def intrinsic_plan(self) -> CalibrationPlan:
+        cameras_used = []
+        cameras_skipped = []
+        for camera in self.cameras:
+            if camera.is_panorama:
                 continue
-            n = self.intrinsic_count(cam.camera_id)
-            if n >= MIN_INTRINSIC_PICTURES:
-                used.append((cam.name, f"{n} pictures"))
+            count = self.intrinsic_picture_count(camera.camera_id)
+            if count >= MIN_INTRINSIC_PICTURES:
+                cameras_used.append((camera.name, f"{count} pictures"))
             else:
-                skipped.append((cam.name, f"{n}/{MIN_INTRINSIC_PICTURES} pictures"))
-        return CalibPlan(used, skipped)
+                reason = f"{count} of {MIN_INTRINSIC_PICTURES} pictures needed"
+                cameras_skipped.append((camera.name, reason))
+        return CalibrationPlan(cameras_used, cameras_skipped)
 
     def calibrate_intrinsics(self) -> dict[str, dict]:
-        """Calibrates every perspective camera with enough pictures."""
-        out = {}
-        for cam in self.cameras:
-            if cam.is_panorama or \
-                    self.intrinsic_count(cam.camera_id) < MIN_INTRINSIC_PICTURES:
+        """Calibrates every perspective camera that has enough pictures."""
+        results = {}
+        for camera in self.cameras:
+            if camera.is_panorama:
+                continue
+            if self.intrinsic_picture_count(camera.camera_id) < MIN_INTRINSIC_PICTURES:
                 continue
             try:
-                out[cam.camera_id] = self._calibrate_one_intrinsic(cam)
-            except Exception as exc:
-                out[cam.camera_id] = {"error": str(exc)}
+                intrinsics = self._calibrate_camera_intrinsics(camera)
+            except Exception as error:
+                results[camera.camera_id] = {"error": str(error)}
                 continue
+            results[camera.camera_id] = intrinsics
             with self._lock:
-                self.results.setdefault(cam.camera_id, {}).update(
-                    {"name": cam.name, "projection": cam.projection,
-                     "intrinsics": out[cam.camera_id]})
+                camera_parameters = self.parameters.setdefault(camera.camera_id, {})
+                camera_parameters["name"] = camera.name
+                camera_parameters["projection"] = camera.projection
+                camera_parameters["intrinsics"] = intrinsics
         self.save()
-        return out
+        return results
 
-    def _calibrate_one_intrinsic(self, cam) -> dict:
-        caps = [c for c in self.captures
-                if c.mode == "intrinsic" and c.camera_id == cam.camera_id]
-        # use the most common resolution only
-        sizes = [c.image_size for c in caps]
-        size = max(set(sizes), key=sizes.count)
-        caps = [c for c in caps if c.image_size == size]
-        obj = [self.pattern.object_points()] * len(caps)
-        img = [c.detections[0].points.reshape(-1, 1, 2).astype(np.float32)
-               for c in caps]
-        flags = cv2.CALIB_ZERO_TANGENT_DIST
-        rms, K, dist, rvecs, tvecs = cv2.calibrateCamera(
-            obj, img, tuple(size), None, None, flags=flags)
-        per_view = []
-        for o, p, rv, tv in zip(obj, img, rvecs, tvecs):
-            proj, _ = cv2.projectPoints(o, rv, tv, K, dist)
-            per_view.append(float(np.sqrt(np.mean(
-                np.sum((proj - p) ** 2, axis=2)))))
-        newK, _ = cv2.getOptimalNewCameraMatrix(K, dist, tuple(size), 0,
-                                                tuple(size))
+    def _calibrate_camera_intrinsics(self, camera) -> dict:
+        captures = []
+        for capture in self.captures:
+            if capture.mode == "intrinsic" and capture.camera_id == camera.camera_id:
+                captures.append(capture)
+
+        # only use the most common resolution
+        sizes = [capture.image_size_px for capture in captures]
+        image_size = max(set(sizes), key=sizes.count)
+        same_size_captures = []
+        for capture in captures:
+            if capture.image_size_px == image_size:
+                same_size_captures.append(capture)
+        captures = same_size_captures
+
+        board_points_per_picture = []
+        corners_per_picture = []
+        for capture in captures:
+            board_points_per_picture.append(self.board.board_points())
+            corners = capture.detections[0].corner_pixels
+            corners_per_picture.append(corners.reshape(-1, 1, 2).astype(np.float32))
+
+        rms_error_px, camera_matrix, distortion, rotation_vectors, translation_vectors = \
+            cv2.calibrateCamera(board_points_per_picture, corners_per_picture,
+                                tuple(image_size), None, None,
+                                flags=cv2.CALIB_ZERO_TANGENT_DIST)
+
+        rms_error_per_picture = {}
+        for index, capture in enumerate(captures):
+            projected, _ = cv2.projectPoints(
+                board_points_per_picture[index], rotation_vectors[index],
+                translation_vectors[index], camera_matrix, distortion)
+            differences = projected - corners_per_picture[index]
+            squared_distances = np.sum(differences ** 2, axis=2)
+            rms_error_per_picture[capture.id] = float(np.sqrt(np.mean(squared_distances)))
+
+        undistorted_camera_matrix, _ = cv2.getOptimalNewCameraMatrix(
+            camera_matrix, distortion, tuple(image_size), 0, tuple(image_size))
+
         return {
-            "image_size": list(size),
-            "K": K.tolist(),
-            "dist": dist.ravel().tolist(),          # k1 k2 p1 p2 k3
-            "K_undistorted": newK.tolist(),
-            "focal_px": [float(K[0, 0]), float(K[1, 1])],
-            "principal_point_px": [float(K[0, 2]), float(K[1, 2])],
-            "rms_px": float(rms),
-            "per_picture_rms_px": dict(zip([c.id for c in caps], per_view)),
-            "n_pictures": len(caps),
-            "calibrated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "image_size_px": list(image_size),
+            "camera_matrix": camera_matrix.tolist(),
+            "distortion_coefficients": distortion.ravel().tolist(),
+            "distortion_order": "k1, k2, p1, p2, k3",
+            "undistorted_camera_matrix": undistorted_camera_matrix.tolist(),
+            "focal_length_px": [float(camera_matrix[0, 0]),
+                                float(camera_matrix[1, 1])],
+            "principal_point_px": [float(camera_matrix[0, 2]),
+                                   float(camera_matrix[1, 2])],
+            "rms_error_px": float(rms_error_px),
+            "rms_error_per_picture_px": rms_error_per_picture,
+            "picture_count": len(captures),
+            "calibrated_at": _now_text(),
         }
 
     # ── extrinsic calibration ───────────────────────────────────────────────
 
-    def _intrinsics_for(self, cam, size) -> tuple[np.ndarray, np.ndarray] | None:
-        intr = self.results.get(cam.camera_id, {}).get("intrinsics")
-        if not intr or "K" not in intr:
+    def _intrinsics_for(self, camera, image_size
+                        ) -> tuple[np.ndarray, np.ndarray] | None:
+        """(camera matrix, distortion) scaled to image_size, or None."""
+        intrinsics = self.parameters.get(camera.camera_id, {}).get("intrinsics")
+        if not intrinsics or "camera_matrix" not in intrinsics:
             return None
-        K = np.array(intr["K"], np.float64)
-        dist = np.array(intr["dist"], np.float64)
-        w0, h0 = intr["image_size"]
-        w, h = size
-        if (w, h) != (w0, h0):
-            if abs(w / h - w0 / h0) > 1e-3:
-                return None
-            s = w / w0
-            K = K.copy()
-            K[:2] *= s
-        return K, dist
+        camera_matrix = np.array(intrinsics["camera_matrix"], np.float64)
+        distortion = np.array(intrinsics["distortion_coefficients"], np.float64)
 
-    def _extrinsic_caps(self, cam) -> list[Capture]:
-        return [c for c in self.captures
-                if c.mode == "extrinsic" and c.camera_id == cam.camera_id
-                and c.detections]
+        calibrated_width, calibrated_height = intrinsics["image_size_px"]
+        width, height = image_size
+        if (width, height) == (calibrated_width, calibrated_height):
+            return camera_matrix, distortion
+        # Another resolution with the same shape: scale the matrix.
+        same_shape = abs(width / height - calibrated_width / calibrated_height) < 1e-3
+        if not same_shape:
+            return None
+        scale = width / calibrated_width
+        camera_matrix = camera_matrix.copy()
+        camera_matrix[0] = camera_matrix[0] * scale
+        camera_matrix[1] = camera_matrix[1] * scale
+        return camera_matrix, distortion
 
-    def extrinsic_plan(self) -> CalibPlan:
-        used, skipped = [], []
-        for cam in self.cameras:
-            caps = self._extrinsic_caps(cam)
-            if not caps:
-                skipped.append((cam.name, "pattern not seen in any capture"))
+    def _extrinsic_captures(self, camera) -> list[Capture]:
+        captures = []
+        for capture in self.captures:
+            if capture.mode != "extrinsic":
                 continue
-            if not cam.is_panorama and \
-                    self._intrinsics_for(cam, caps[0].image_size) is None:
-                skipped.append((cam.name, "no intrinsic calibration for this "
-                                          "resolution"))
+            if capture.camera_id != camera.camera_id:
                 continue
-            used.append((cam.name, f"{len(caps)} capture(s)"))
-        return CalibPlan(used, skipped)
+            if capture.detections:
+                captures.append(capture)
+        return captures
+
+    def extrinsic_plan(self) -> CalibrationPlan:
+        cameras_used = []
+        cameras_skipped = []
+        for camera in self.cameras:
+            captures = self._extrinsic_captures(camera)
+            if not captures:
+                cameras_skipped.append((camera.name, "pattern not seen in any capture"))
+                continue
+            if not camera.is_panorama:
+                if self._intrinsics_for(camera, captures[0].image_size_px) is None:
+                    reason = "no intrinsic calibration for this resolution"
+                    cameras_skipped.append((camera.name, reason))
+                    continue
+            cameras_used.append((camera.name, f"{len(captures)} capture(s)"))
+        return CalibrationPlan(cameras_used, cameras_skipped)
 
     def calibrate_extrinsics(self) -> dict[str, dict]:
-        out = {}
-        for cam in self.cameras:
-            caps = self._extrinsic_caps(cam)
-            if not caps:
+        results = {}
+        for camera in self.cameras:
+            captures = self._extrinsic_captures(camera)
+            if not captures:
                 continue
             try:
-                res = self._calibrate_one_extrinsic(cam, caps)
-            except Exception as exc:
-                out[cam.camera_id] = {"error": str(exc)}
+                extrinsics = self._calibrate_camera_extrinsics(camera, captures)
+            except Exception as error:
+                results[camera.camera_id] = {"error": str(error)}
                 continue
-            if res is None:
+            if extrinsics is None:
                 continue
-            out[cam.camera_id] = res
+            results[camera.camera_id] = extrinsics
             with self._lock:
-                self.results.setdefault(cam.camera_id, {}).update(
-                    {"name": cam.name, "projection": cam.projection,
-                     "extrinsics": res})
+                camera_parameters = self.parameters.setdefault(camera.camera_id, {})
+                camera_parameters["name"] = camera.name
+                camera_parameters["projection"] = camera.projection
+                camera_parameters["extrinsics"] = extrinsics
         self.save()
-        return out
+        return results
 
-    def _rays_for(self, cam, cap: Capture, det: Detection):
-        K = dist = None
-        if not cam.is_panorama:
-            kd = self._intrinsics_for(cam, cap.image_size)
-            if kd is None:
+    def _rays_for_detection(self, camera, capture: Capture,
+                            detection: Detection) -> np.ndarray | None:
+        camera_matrix = None
+        distortion = None
+        if not camera.is_panorama:
+            intrinsics = self._intrinsics_for(camera, capture.image_size_px)
+            if intrinsics is None:
                 return None
-            K, dist = kd
-        return source_to_rays(det.points, cam.projection, det.eye,
-                              cap.image_size, K, dist)
+            camera_matrix, distortion = intrinsics
+        return frame_pixels_to_rays(detection.corner_pixels, camera.projection,
+                                    detection.eye, capture.image_size_px,
+                                    camera_matrix, distortion)
 
-    def _calibrate_one_extrinsic(self, cam, caps) -> dict | None:
-        obj1 = self.pattern.object_points()
-        all_obj, all_rays, per_cap = [], [], []
-        for cap in caps:
-            c_obj, c_rays = [], []
-            for det in cap.detections:
-                rays = self._rays_for(cam, cap, det)
+    def _calibrate_camera_extrinsics(self, camera, captures) -> dict | None:
+        board_points = self.board.board_points()
+        all_board_points = []
+        all_rays = []
+        points_per_capture = []     # (capture id, board points, rays)
+        for capture in captures:
+            capture_board_points = []
+            capture_rays = []
+            for detection in capture.detections:
+                rays = self._rays_for_detection(camera, capture, detection)
                 if rays is None:
                     return None
-                c_obj.append(obj1)
-                c_rays.append(rays)
-            all_obj += c_obj
-            all_rays += c_rays
-            per_cap.append((cap.id, np.vstack(c_obj), np.vstack(c_rays)))
+                capture_board_points.append(board_points)
+                capture_rays.append(rays)
+            all_board_points.extend(capture_board_points)
+            all_rays.extend(capture_rays)
+            points_per_capture.append((capture.id,
+                                       np.vstack(capture_board_points),
+                                       np.vstack(capture_rays)))
 
-        R, t, rms = solve_pose(np.vstack(all_obj), np.vstack(all_rays))
-        centre = -R.T @ t
+        rotation_board_to_camera, translation_board_to_camera, rms_error_rad = \
+            solve_pose(np.vstack(all_board_points), np.vstack(all_rays))
+        rotation_camera_to_board = rotation_board_to_camera.T
+        camera_position = -rotation_camera_to_board @ translation_board_to_camera
 
-        # consistency between captures (did the board move?)
-        positions = {}
-        for cid, o, r in per_cap:
+        # Did the board move between captures? Solve each capture alone.
+        position_per_capture = {}
+        for capture_id, capture_board_points, capture_rays in points_per_capture:
             try:
-                Rc, tc, _ = solve_pose(o, r)
-                positions[cid] = (-Rc.T @ tc).tolist()
+                rotation, translation, _ = solve_pose(capture_board_points,
+                                                      capture_rays)
             except ValueError:
-                pass
-        spread = 0.0
-        if len(positions) > 1:
-            P = np.array(list(positions.values()))
-            spread = float(np.max(np.linalg.norm(P - P.mean(axis=0), axis=1)))
+                continue
+            position = -rotation.T @ translation
+            position_per_capture[capture_id] = position.tolist()
 
-        if cam.is_panorama:
-            w = caps[0].image_size[0]
-            px_per_rad = w / (2 * np.pi)
+        disagreement = 0.0
+        if len(position_per_capture) > 1:
+            positions = np.array(list(position_per_capture.values()))
+            mean_position = positions.mean(axis=0)
+            distances = np.linalg.norm(positions - mean_position, axis=1)
+            disagreement = float(np.max(distances))
+
+        # convert the angular error to pixels for easier reading
+        if camera.is_panorama:
+            panorama_width = captures[0].image_size_px[0]
+            pixels_per_radian = panorama_width / (2 * np.pi)
         else:
-            px_per_rad = float(self._intrinsics_for(cam, caps[0].image_size)[0][0, 0])
+            camera_matrix, _ = self._intrinsics_for(camera, captures[0].image_size_px)
+            pixels_per_radian = float(camera_matrix[0, 0])
 
-        res = {
-            "R_board_to_cam": R.tolist(),
-            "t_board_to_cam_m": t.tolist(),
-            "R_cam_to_board": R.T.tolist(),
-            "position_m": centre.tolist(),     # camera centre, board frame
-            "distance_to_board_m": float(np.linalg.norm(centre)),
-            "rms_deg": float(np.degrees(rms)),
-            "rms_px": float(rms * px_per_rad),
-            "n_points": int(sum(len(r) for r in all_rays)),
-            "captures": [c.id for c in caps],
-            "eyes": sorted({d.eye for c in caps for d in c.detections}),
-            "per_capture_position_m": positions,
-            "capture_spread_m": spread,
-            "calibrated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        point_count = 0
+        for rays in all_rays:
+            point_count += len(rays)
+        eyes_used = set()
+        for capture in captures:
+            for detection in capture.detections:
+                eyes_used.add(detection.eye)
+
+        extrinsics = {
+            "rotation_board_to_camera": rotation_board_to_camera.tolist(),
+            "translation_board_to_camera_m": translation_board_to_camera.tolist(),
+            "rotation_camera_to_board": rotation_camera_to_board.tolist(),
+            "camera_position_m": camera_position.tolist(),
+            "distance_to_board_m": float(np.linalg.norm(camera_position)),
+            "rms_error_deg": float(np.degrees(rms_error_rad)),
+            "rms_error_px": float(rms_error_rad * pixels_per_radian),
+            "point_count": point_count,
+            "capture_ids": [capture.id for capture in captures],
+            "eyes_used": sorted(eyes_used),
+            "camera_position_per_capture_m": position_per_capture,
+            "capture_disagreement_m": disagreement,
+            "calibrated_at": _now_text(),
         }
-        if spread > SPREAD_WARN_M:
-            res["warning"] = (f"captures disagree by {spread * 100:.1f} cm: "
-                              "the board probably moved between captures")
-        return res
+        if disagreement > DISAGREEMENT_WARNING_M:
+            centimetres = round(disagreement * 100, 1)
+            extrinsics["warning"] = (f"captures disagree by {centimetres} cm: "
+                                     "the board probably moved between captures")
+        return extrinsics

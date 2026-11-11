@@ -3,11 +3,11 @@ calibration_window.py – Operator window of the geometric calibration.
 
 Layout
   top    : camera list (green = pattern seen, red = not seen, grey = no
-           frame / unknown; panoramas have a view dropdown) | live preview
-           of the selected camera/view with the detected board | capture
-           panel (mode, Capture button, detection status, pattern size)
-  bottom : intrinsic pictures | extrinsic captures | results, with the
-           Calibrate Intrinsic / Calibrate Extrinsic buttons
+           frame or unknown; panoramas have a view dropdown)
+           | live preview of the selected camera/view with the detected board
+           | capture panel (mode, Capture button, detection status, board size)
+  bottom : intrinsic pictures | extrinsic captures | parameters,
+           with the Calibrate Intrinsic and Calibrate Extrinsic buttons
 """
 
 from __future__ import annotations
@@ -28,22 +28,56 @@ from .parameter_engine import MIN_INTRINSIC_PICTURES, ParameterFindingEngine
 from .pattern import PatternSpec
 from .views import views_for
 
-_BG, _BG2, _BORDER = "#0d1117", "#161b22", "#30363d"
-_TEXT, _TEXT2 = "#c9d1d9", "#8b949e"
-_GREEN, _RED, _GREY, _BLUE = "#3fb950", "#f85149", "#484f58", "#58a6ff"
+BACKGROUND = "#0d1117"
+PANEL_BACKGROUND = "#161b22"
+SELECTED_BACKGROUND = "#1f2a37"
+BORDER = "#30363d"
+TEXT = "#c9d1d9"
+SECONDARY_TEXT = "#8b949e"
+GREEN = "#3fb950"
+RED = "#f85149"
+GREY = "#484f58"
+BLUE = "#58a6ff"
 
-_BTN = """
-QPushButton {{ background-color: {bg}; color: white; border: none;
-              border-radius: 4px; font-size: 11px; font-weight: bold;
-              padding: 6px 12px; }}
-QPushButton:hover {{ background-color: {hover}; }}
-QPushButton:disabled {{ background-color: #444; color: #888; }}
-"""
+
+def button_style(background: str, hover: str) -> str:
+    return (
+        "QPushButton { background-color: " + background + "; color: white;"
+        " border: none; border-radius: 4px; font-size: 11px;"
+        " font-weight: bold; padding: 6px 12px; }"
+        " QPushButton:hover { background-color: " + hover + "; }"
+        " QPushButton:disabled { background-color: #444; color: #888; }"
+    )
 
 
-class _Bridge(QObject):
-    """Brings results of worker threads back to the Qt thread."""
-    done = pyqtSignal(object, object)
+def format_position(position) -> str:
+    x, y, z = position
+    return f"({x:.3f}, {y:.3f}, {z:.3f}) m"
+
+
+def format_pixels(value: float) -> str:
+    return f"{value:.2f} px"
+
+
+def format_plan(plan) -> str:
+    """Text listing the cameras that will be calibrated and the skipped ones."""
+    lines = ["Will be calibrated:"]
+    if not plan.cameras_used:
+        lines.append("  (none)")
+    for camera_name, detail in plan.cameras_used:
+        lines.append(f"  - {camera_name} ({detail})")
+    if plan.cameras_skipped:
+        lines.append("")
+        lines.append("Skipped:")
+        for camera_name, reason in plan.cameras_skipped:
+            lines.append(f"  - {camera_name} ({reason})")
+    return "\n".join(lines)
+
+
+class WorkerResultSignal(QObject):
+    """Qt widgets may only be touched from the Qt thread. A worker thread
+    emits this signal with its result, and Qt delivers it in the Qt thread."""
+    finished = pyqtSignal(object)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -51,70 +85,86 @@ class _Bridge(QObject):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class CameraItem(QFrame):
-    clicked = pyqtSignal(str)
-    view_changed = pyqtSignal(str, str)
+    clicked = pyqtSignal(str)          # camera id
+    view_changed = pyqtSignal(str)     # camera id
 
     def __init__(self, camera_id: str, name: str, projection: str, parent=None):
         super().__init__(parent)
         self.camera_id = camera_id
         self.projection = projection
-        self._state = "unknown"
+        self._detection_state = "unknown"
         self._selected = False
         self.setCursor(Qt.PointingHandCursor)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(4)
-        self.lbl = QLabel(name)
-        self.lbl.setStyleSheet(f"color:{_TEXT}; font-weight:bold; border:none;")
-        lay.addWidget(self.lbl)
-        self.lbl_info = QLabel(projection)
-        self.lbl_info.setStyleSheet(f"color:{_TEXT2}; font-size:9px; border:none;")
-        lay.addWidget(self.lbl_info)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
 
-        self.combo: QComboBox | None = None
+        name_label = QLabel(name)
+        name_label.setStyleSheet(f"color: {TEXT}; font-weight: bold; border: none;")
+        layout.addWidget(name_label)
+
+        projection_label = QLabel(projection)
+        projection_label.setStyleSheet(
+            f"color: {SECONDARY_TEXT}; font-size: 9px; border: none;")
+        layout.addWidget(projection_label)
+
+        self.view_dropdown: QComboBox | None = None
         views = views_for(projection)
         if len(views) > 1:
-            self.combo = QComboBox()
-            self.combo.setStyleSheet(
-                f"QComboBox {{ background:{_BG}; color:{_TEXT}; "
-                f"border:1px solid {_BORDER}; padding:2px; }}")
-            for v in views:
-                self.combo.addItem(v.name, v.name)
-            self.combo.currentIndexChanged.connect(self._on_combo)
-            lay.addWidget(self.combo)
-        self._restyle()
+            self.view_dropdown = QComboBox()
+            self.view_dropdown.setStyleSheet(
+                f"QComboBox {{ background: {BACKGROUND}; color: {TEXT};"
+                f" border: 1px solid {BORDER}; padding: 2px; }}")
+            for view in views:
+                # the item text can change, the item data stays the view name
+                self.view_dropdown.addItem(view.name, view.name)
+            self.view_dropdown.currentIndexChanged.connect(self._on_view_selected)
+            layout.addWidget(self.view_dropdown)
+        self._update_style()
 
     @property
     def view_name(self) -> str:
-        return self.combo.currentData() if self.combo else "main"
+        if self.view_dropdown is None:
+            return "main"
+        return self.view_dropdown.currentData()
 
-    def _on_combo(self, _):
-        self.view_changed.emit(self.camera_id, self.view_name)
+    def _on_view_selected(self, _index):
+        self.view_changed.emit(self.camera_id)
 
-    def mousePressEvent(self, ev):
+    def mousePressEvent(self, event):
         self.clicked.emit(self.camera_id)
-        super().mousePressEvent(ev)
+        super().mousePressEvent(event)
 
-    def set_selected(self, sel: bool):
-        self._selected = sel
-        self._restyle()
+    def set_selected(self, selected: bool):
+        self._selected = selected
+        self._update_style()
 
-    def set_state(self, state: str, views: dict[str, bool]):
-        self._state = state
-        if self.combo:
-            for i in range(self.combo.count()):
-                name = self.combo.itemData(i)
-                mark = "  ●" if views.get(name) else ""
-                self.combo.setItemText(i, name + mark)
-        self._restyle()
+    def set_detection_state(self, state: str, view_states: dict[str, bool]):
+        self._detection_state = state
+        if self.view_dropdown is not None:
+            for index in range(self.view_dropdown.count()):
+                view_name = self.view_dropdown.itemData(index)
+                text = view_name
+                if view_states.get(view_name):
+                    text = view_name + " (seen)"
+                self.view_dropdown.setItemText(index, text)
+        self._update_style()
 
-    def _restyle(self):
-        color = {"found": _GREEN, "not_found": _RED}.get(self._state, _GREY)
-        bg = "#1f2a37" if self._selected else _BG2
+    def _update_style(self):
+        if self._detection_state == "found":
+            border_color = GREEN
+        elif self._detection_state == "not_found":
+            border_color = RED
+        else:
+            border_color = GREY
+        if self._selected:
+            background = SELECTED_BACKGROUND
+        else:
+            background = PANEL_BACKGROUND
         self.setStyleSheet(
-            f"CameraItem {{ background:{bg}; border:2px solid {color}; "
-            f"border-radius:6px; }}")
+            f"CameraItem {{ background: {background};"
+            f" border: 2px solid {border_color}; border-radius: 6px; }}")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -129,429 +179,535 @@ class CalibrationWindow(QDialog):
         self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1400, 900)
-        self.setStyleSheet(f"""
-            QDialog {{ background:{_BG}; }}
-            QLabel {{ color:{_TEXT}; }}
-            QListWidget, QPlainTextEdit {{ background:{_BG2}; color:{_TEXT};
-                border:1px solid {_BORDER}; }}
-            QRadioButton {{ color:{_TEXT}; }}
-            QSpinBox, QDoubleSpinBox {{ background:{_BG2}; color:{_TEXT};
-                border:1px solid {_BORDER}; padding:2px; }}
-        """)
+        self.setStyleSheet(
+            f"QDialog {{ background: {BACKGROUND}; }}"
+            f" QLabel {{ color: {TEXT}; }}"
+            f" QListWidget, QPlainTextEdit {{ background: {PANEL_BACKGROUND};"
+            f" color: {TEXT}; border: 1px solid {BORDER}; }}"
+            f" QRadioButton {{ color: {TEXT}; }}"
+            f" QSpinBox, QDoubleSpinBox {{ background: {PANEL_BACKGROUND};"
+            f" color: {TEXT}; border: 1px solid {BORDER}; padding: 2px; }}")
 
         self.engine = ParameterFindingEngine(streams, projections)
-        self._items: dict[str, CameraItem] = {}
-        self._selected: str | None = None
+        self._camera_items: dict[str, CameraItem] = {}
+        self._selected_camera_id: str | None = None
         self._busy = False
-        self._preview_found = False
-        self._bridge = _Bridge()
-        self._bridge.done.connect(lambda cb, res: cb(res))
+        self._pattern_in_preview = False
+
+        self._worker_signal = WorkerResultSignal()
+        self._worker_signal.finished.connect(self._on_work_finished)
+        self._work_done_handler = None
+        self._intrinsic_camera_id: str | None = None
 
         self._build_ui()
         if self.engine.cameras:
-            self._select(self.engine.cameras[0].camera_id)
-        self._refresh_lists()
-        self._refresh_results()
+            self._select_camera(self.engine.cameras[0].camera_id)
+        self._refresh_capture_lists()
+        self._refresh_parameters_text()
 
         self.engine.start()
-        self._timer_preview = QTimer(self)
-        self._timer_preview.timeout.connect(self._refresh_preview)
-        self._timer_preview.start(100)
-        self._timer_status = QTimer(self)
-        self._timer_status.timeout.connect(self._refresh_status)
-        self._timer_status.start(500)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.timeout.connect(self._refresh_preview)
+        self._preview_timer.start(100)
+        self._status_timer = QTimer(self)
+        self._status_timer.timeout.connect(self._refresh_camera_states)
+        self._status_timer.start(500)
 
-    # ── UI ──────────────────────────────────────────────────────────────────
+    # ── building the window ─────────────────────────────────────────────────
 
     def _build_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        split = QSplitter(Qt.Vertical)
-        root.addWidget(split)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(10, 10, 10, 10)
+        splitter = QSplitter(Qt.Vertical)
+        root_layout.addWidget(splitter)
 
-        # ── top ──
-        top = QWidget()
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
+        top_part = QWidget()
+        top_layout = QHBoxLayout(top_part)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.addWidget(self._build_camera_list())
+        top_layout.addWidget(self._build_preview(), 1)
+        top_layout.addWidget(self._build_capture_panel())
+        splitter.addWidget(top_part)
 
-        cams = QVBoxLayout()
-        cams.setSpacing(6)
-        hdr = QLabel("Cameras")
-        hdr.setStyleSheet(f"color:{_TEXT2}; font-weight:bold;")
-        cams.addWidget(hdr)
-        for cam in self.engine.cameras:
-            it = CameraItem(cam.camera_id, cam.name, cam.projection)
-            it.clicked.connect(self._select)
-            it.view_changed.connect(self._on_view_changed)
-            self._items[cam.camera_id] = it
-            cams.addWidget(it)
+        bottom_part = QWidget()
+        bottom_layout = QHBoxLayout(bottom_part)
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.addWidget(self._build_intrinsic_column(), 1)
+        bottom_layout.addWidget(self._build_extrinsic_column(), 1)
+        bottom_layout.addWidget(self._build_parameters_column(), 1)
+        splitter.addWidget(bottom_part)
+
+        splitter.setSizes([600, 300])
+
+    def _section_title(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setStyleSheet(f"color: {SECONDARY_TEXT}; font-weight: bold;")
+        return label
+
+    def _build_camera_list(self) -> QWidget:
+        layout = QVBoxLayout()
+        layout.setSpacing(6)
+        layout.addWidget(self._section_title("Cameras"))
+        for camera in self.engine.cameras:
+            camera_item = CameraItem(camera.camera_id, camera.name, camera.projection)
+            camera_item.clicked.connect(self._select_camera)
+            camera_item.view_changed.connect(self._select_camera)
+            self._camera_items[camera.camera_id] = camera_item
+            layout.addWidget(camera_item)
         if not self.engine.cameras:
-            cams.addWidget(QLabel("No camera running"))
-        cams.addStretch()
-        cams_w = QWidget()
-        cams_w.setLayout(cams)
-        cams_w.setFixedWidth(200)
-        tl.addWidget(cams_w)
+            layout.addWidget(QLabel("No camera running"))
+        layout.addStretch()
 
-        self.preview = QLabel("No frame")
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(480, 360)
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.preview.setStyleSheet(f"background:#000; color:{_TEXT2}; "
-                                   f"border:1px solid {_BORDER};")
-        tl.addWidget(self.preview, 1)
+        container = QWidget()
+        container.setLayout(layout)
+        container.setFixedWidth(200)
+        return container
 
-        side = QVBoxLayout()
-        side.setSpacing(10)
-        lbl_mode = QLabel("Capture mode")
-        lbl_mode.setStyleSheet(f"color:{_TEXT2}; font-weight:bold;")
-        side.addWidget(lbl_mode)
-        self.rb_intr = QRadioButton("Intrinsic (selected camera)")
-        self.rb_extr = QRadioButton("Extrinsic (all cameras)")
-        self.rb_extr.setChecked(True)
-        grp = QButtonGroup(self)
-        grp.addButton(self.rb_intr)
-        grp.addButton(self.rb_extr)
-        grp.buttonClicked.connect(lambda _: self._update_buttons())
-        side.addWidget(self.rb_intr)
-        side.addWidget(self.rb_extr)
+    def _build_preview(self) -> QWidget:
+        self.preview_label = QLabel("No frame")
+        self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setMinimumSize(480, 360)
+        self.preview_label.setSizePolicy(QSizePolicy.Expanding,
+                                         QSizePolicy.Expanding)
+        self.preview_label.setStyleSheet(
+            f"background: #000; color: {SECONDARY_TEXT}; border: 1px solid {BORDER};")
+        return self.preview_label
 
-        self.btn_capture = QPushButton("◉  Capture")
-        self.btn_capture.setMinimumHeight(48)
-        self.btn_capture.setStyleSheet(_BTN.format(bg="#238636", hover=_GREEN))
-        self.btn_capture.clicked.connect(self._on_capture)
-        side.addWidget(self.btn_capture)
+    def _build_capture_panel(self) -> QWidget:
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
 
-        self.lbl_detect = QLabel("")
-        self.lbl_detect.setWordWrap(True)
-        self.lbl_detect.setStyleSheet("font-weight:bold;")
-        side.addWidget(self.lbl_detect)
+        layout.addWidget(self._section_title("Capture mode"))
+        self.intrinsic_mode_button = QRadioButton("Intrinsic (selected camera)")
+        self.extrinsic_mode_button = QRadioButton("Extrinsic (all cameras)")
+        self.extrinsic_mode_button.setChecked(True)
+        mode_buttons = QButtonGroup(self)
+        mode_buttons.addButton(self.intrinsic_mode_button)
+        mode_buttons.addButton(self.extrinsic_mode_button)
+        mode_buttons.buttonClicked.connect(self._on_mode_changed)
+        layout.addWidget(self.intrinsic_mode_button)
+        layout.addWidget(self.extrinsic_mode_button)
 
-        hint = QLabel(
-            "Intrinsic: 10+ pictures per perspective camera, board tilted "
-            "and moved over the whole image.\n\n"
-            "Extrinsic: keep the board still (on a wall) for all captures; "
-            "its first corner (red dot) is the origin.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color:{_TEXT2}; font-size:10px;")
-        side.addWidget(hint)
+        self.capture_button = QPushButton("Capture")
+        self.capture_button.setMinimumHeight(48)
+        self.capture_button.setStyleSheet(button_style("#238636", GREEN))
+        self.capture_button.clicked.connect(self._on_capture_clicked)
+        layout.addWidget(self.capture_button)
 
-        side.addStretch()
-        form = QFormLayout()
-        self.sp_cols = QSpinBox(); self.sp_cols.setRange(3, 40)
-        self.sp_rows = QSpinBox(); self.sp_rows.setRange(3, 40)
-        self.sp_square = QDoubleSpinBox(); self.sp_square.setRange(1, 1000)
-        self.sp_square.setDecimals(1); self.sp_square.setSuffix(" mm")
-        p = self.engine.pattern
-        self.sp_cols.setValue(p.cols)
-        self.sp_rows.setValue(p.rows)
-        self.sp_square.setValue(p.square_mm)
-        for sp in (self.sp_cols, self.sp_rows, self.sp_square):
-            sp.valueChanged.connect(self._on_pattern_changed)
-        form.addRow("Inner corners X", self.sp_cols)
-        form.addRow("Inner corners Y", self.sp_rows)
-        form.addRow("Square size", self.sp_square)
-        side.addLayout(form)
+        self.detection_label = QLabel("")
+        self.detection_label.setWordWrap(True)
+        layout.addWidget(self.detection_label)
 
-        side_w = QWidget()
-        side_w.setLayout(side)
-        side_w.setFixedWidth(230)
-        tl.addWidget(side_w)
-        split.addWidget(top)
+        help_label = QLabel(
+            "Intrinsic: 10 or more pictures per perspective camera, with the "
+            "board tilted and moved over the whole image.\n\n"
+            "Extrinsic: keep the board still (on a wall) for all captures. "
+            "Its first corner (red dot) is the origin.")
+        help_label.setWordWrap(True)
+        help_label.setStyleSheet(f"color: {SECONDARY_TEXT}; font-size: 10px;")
+        layout.addWidget(help_label)
+        layout.addStretch()
 
-        # ── bottom ──
-        bottom = QWidget()
-        bl = QHBoxLayout(bottom)
-        bl.setContentsMargins(0, 0, 0, 0)
+        self.cols_spinbox = QSpinBox()
+        self.cols_spinbox.setRange(3, 40)
+        self.cols_spinbox.setValue(self.engine.board.cols)
+        self.rows_spinbox = QSpinBox()
+        self.rows_spinbox.setRange(3, 40)
+        self.rows_spinbox.setValue(self.engine.board.rows)
+        self.square_spinbox = QDoubleSpinBox()
+        self.square_spinbox.setRange(1, 1000)
+        self.square_spinbox.setDecimals(1)
+        self.square_spinbox.setSuffix(" mm")
+        self.square_spinbox.setValue(self.engine.board.square_mm)
+        self.cols_spinbox.valueChanged.connect(self._on_pattern_changed)
+        self.rows_spinbox.valueChanged.connect(self._on_pattern_changed)
+        self.square_spinbox.valueChanged.connect(self._on_pattern_changed)
 
-        def _column(title, lst, buttons):
-            col = QVBoxLayout()
-            t = QLabel(title)
-            t.setStyleSheet(f"color:{_TEXT2}; font-weight:bold;")
-            col.addWidget(t)
-            col.addWidget(lst, 1)
-            row = QHBoxLayout()
-            for b in buttons:
-                row.addWidget(b)
-            col.addLayout(row)
-            w = QWidget()
-            w.setLayout(col)
-            return w
+        board_form = QFormLayout()
+        board_form.addRow("Inner corners X", self.cols_spinbox)
+        board_form.addRow("Inner corners Y", self.rows_spinbox)
+        board_form.addRow("Square size", self.square_spinbox)
+        layout.addLayout(board_form)
 
-        self.list_intr = QListWidget()
-        self.list_intr.setSelectionMode(QListWidget.ExtendedSelection)
-        self.btn_del_intr = QPushButton("Delete selected")
-        self.btn_del_intr.setStyleSheet(_BTN.format(bg="#555", hover="#666"))
-        self.btn_del_intr.clicked.connect(lambda: self._delete(self.list_intr))
-        self.btn_cal_intr = QPushButton("Calibrate Intrinsic")
-        self.btn_cal_intr.setStyleSheet(_BTN.format(bg="#1f6feb", hover=_BLUE))
-        self.btn_cal_intr.clicked.connect(self._on_calibrate_intrinsic)
-        bl.addWidget(_column("Intrinsic pictures", self.list_intr,
-                             [self.btn_del_intr, self.btn_cal_intr]), 1)
+        container = QWidget()
+        container.setLayout(layout)
+        container.setFixedWidth(230)
+        return container
 
-        self.list_extr = QListWidget()
-        self.list_extr.setSelectionMode(QListWidget.ExtendedSelection)
-        self.btn_del_extr = QPushButton("Delete selected")
-        self.btn_del_extr.setStyleSheet(_BTN.format(bg="#555", hover="#666"))
-        self.btn_del_extr.clicked.connect(lambda: self._delete(self.list_extr))
-        self.btn_cal_extr = QPushButton("Calibrate Extrinsic")
-        self.btn_cal_extr.setStyleSheet(_BTN.format(bg="#1f6feb", hover=_BLUE))
-        self.btn_cal_extr.clicked.connect(self._on_calibrate_extrinsic)
-        bl.addWidget(_column("Extrinsic captures", self.list_extr,
-                             [self.btn_del_extr, self.btn_cal_extr]), 1)
+    def _build_column(self, title: str, main_widget: QWidget,
+                      bottom_widgets: list[QWidget]) -> QWidget:
+        layout = QVBoxLayout()
+        layout.addWidget(self._section_title(title))
+        layout.addWidget(main_widget, 1)
+        bottom_row = QHBoxLayout()
+        for widget in bottom_widgets:
+            bottom_row.addWidget(widget)
+        layout.addLayout(bottom_row)
+        container = QWidget()
+        container.setLayout(layout)
+        return container
 
-        self.txt_results = QPlainTextEdit()
-        self.txt_results.setReadOnly(True)
-        self.txt_results.setStyleSheet(
-            f"background:{_BG2}; color:{_TEXT}; font-family:'Courier New'; "
-            "font-size:11px;")
-        self.txt_results.setLineWrapMode(QPlainTextEdit.NoWrap)
-        lbl_path = QLabel(str(self.engine.json_path))
-        lbl_path.setStyleSheet(f"color:{_TEXT2}; font-size:9px;")
-        lbl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        bl.addWidget(_column("Parameters", self.txt_results, [lbl_path]), 1)
+    def _build_intrinsic_column(self) -> QWidget:
+        self.intrinsic_list = QListWidget()
+        self.intrinsic_list.setSelectionMode(QListWidget.ExtendedSelection)
+        delete_button = QPushButton("Delete selected")
+        delete_button.setStyleSheet(button_style("#555", "#666"))
+        delete_button.clicked.connect(self._on_delete_intrinsic_clicked)
+        self.calibrate_intrinsic_button = QPushButton("Calibrate Intrinsic")
+        self.calibrate_intrinsic_button.setStyleSheet(button_style("#1f6feb", BLUE))
+        self.calibrate_intrinsic_button.clicked.connect(self._on_calibrate_intrinsic_clicked)
+        return self._build_column("Intrinsic pictures", self.intrinsic_list,
+                                  [delete_button, self.calibrate_intrinsic_button])
 
-        split.addWidget(bottom)
-        split.setSizes([600, 300])
+    def _build_extrinsic_column(self) -> QWidget:
+        self.extrinsic_list = QListWidget()
+        self.extrinsic_list.setSelectionMode(QListWidget.ExtendedSelection)
+        delete_button = QPushButton("Delete selected")
+        delete_button.setStyleSheet(button_style("#555", "#666"))
+        delete_button.clicked.connect(self._on_delete_extrinsic_clicked)
+        self.calibrate_extrinsic_button = QPushButton("Calibrate Extrinsic")
+        self.calibrate_extrinsic_button.setStyleSheet(button_style("#1f6feb", BLUE))
+        self.calibrate_extrinsic_button.clicked.connect(self._on_calibrate_extrinsic_clicked)
+        return self._build_column("Extrinsic captures", self.extrinsic_list,
+                                  [delete_button, self.calibrate_extrinsic_button])
+
+    def _build_parameters_column(self) -> QWidget:
+        self.parameters_text = QPlainTextEdit()
+        self.parameters_text.setReadOnly(True)
+        self.parameters_text.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.parameters_text.setStyleSheet(
+            f"background: {PANEL_BACKGROUND}; color: {TEXT};"
+            f" font-family: 'Courier New'; font-size: 11px;")
+        file_label = QLabel(str(self.engine.json_path))
+        file_label.setStyleSheet(f"color: {SECONDARY_TEXT}; font-size: 9px;")
+        file_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        return self._build_column("Parameters", self.parameters_text, [file_label])
 
     # ── selection ───────────────────────────────────────────────────────────
 
-    def _select(self, camera_id: str):
-        self._selected = camera_id
-        for cid, it in self._items.items():
-            it.set_selected(cid == camera_id)
-        self.engine.set_focus(camera_id, self._items[camera_id].view_name)
-        self._preview_found = False
+    def _select_camera(self, camera_id: str):
+        self._selected_camera_id = camera_id
+        for item_camera_id, camera_item in self._camera_items.items():
+            camera_item.set_selected(item_camera_id == camera_id)
+        view_name = self._camera_items[camera_id].view_name
+        self.engine.set_selected(camera_id, view_name)
+        self._pattern_in_preview = False
         self._update_buttons()
 
-    def _on_view_changed(self, camera_id: str, _view: str):
-        self._select(camera_id)
+    def _on_mode_changed(self, _button):
+        self._update_buttons()
 
     # ── timers ──────────────────────────────────────────────────────────────
 
     def _refresh_preview(self):
-        if not self._selected:
+        if self._selected_camera_id is None:
             return
-        it = self._items[self._selected]
-        img, found = self.engine.preview(self._selected, it.view_name)
-        self._preview_found = found
-        if img is None:
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText("No frame")
+        view_name = self._camera_items[self._selected_camera_id].view_name
+        image, pattern_found = self.engine.render_preview(
+            self._selected_camera_id, view_name)
+        self._pattern_in_preview = pattern_found
+
+        if image is None:
+            self.preview_label.setPixmap(QPixmap())
+            self.preview_label.setText("No frame")
         else:
-            rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-            h, w = rgb.shape[:2]
-            qimg = QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
-            pm = QPixmap.fromImage(qimg).scaled(
-                self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self.preview.setPixmap(pm)
+            rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+            height, width = rgb_image.shape[:2]
+            bytes_per_line = 3 * width
+            qt_image = QImage(rgb_image.data, width, height, bytes_per_line,
+                              QImage.Format_RGB888).copy()
+            pixmap = QPixmap.fromImage(qt_image)
+            pixmap = pixmap.scaled(self.preview_label.size(), Qt.KeepAspectRatio,
+                                   Qt.SmoothTransformation)
+            self.preview_label.setPixmap(pixmap)
         self._update_buttons()
 
-    def _refresh_status(self):
-        for cid, it in self._items.items():
-            it.set_state(self.engine.camera_state(cid),
-                         self.engine.view_states(cid))
+    def _refresh_camera_states(self):
+        for camera_id, camera_item in self._camera_items.items():
+            state = self.engine.camera_detection_state(camera_id)
+            view_states = self.engine.view_detection_states(camera_id)
+            camera_item.set_detection_state(state, view_states)
 
     def _update_buttons(self):
-        cam = self.engine.camera(self._selected) if self._selected else None
-        intr_mode = self.rb_intr.isChecked()
-        can = bool(cam) and self._preview_found and not self._busy
-        if cam and intr_mode and cam.is_panorama:
-            can = False
-            msg, color = "Panoramas need no intrinsic calibration", _TEXT2
+        camera = None
+        if self._selected_camera_id is not None:
+            camera = self.engine.camera(self._selected_camera_id)
+        intrinsic_mode = self.intrinsic_mode_button.isChecked()
+
+        can_capture = camera is not None and self._pattern_in_preview and not self._busy
+        if camera is not None and intrinsic_mode and camera.is_panorama:
+            can_capture = False
+            message = "Panoramas need no intrinsic calibration"
+            color = SECONDARY_TEXT
         elif self._busy:
-            msg, color = "Working…", _TEXT2
-        elif self._preview_found:
-            msg, color = "Pattern detected", _GREEN
+            message = "Working..."
+            color = SECONDARY_TEXT
+        elif self._pattern_in_preview:
+            message = "Pattern detected"
+            color = GREEN
         else:
-            msg, color = "No pattern detected", _RED
-        if cam and intr_mode and not cam.is_panorama:
-            msg += (f"\n{self.engine.intrinsic_count(cam.camera_id)}/"
-                    f"{MIN_INTRINSIC_PICTURES} intrinsic pictures")
-        self.btn_capture.setEnabled(can)
-        self.lbl_detect.setText(msg)
-        self.lbl_detect.setStyleSheet(f"font-weight:bold; color:{color};")
+            message = "No pattern detected"
+            color = RED
+        if camera is not None and intrinsic_mode and not camera.is_panorama:
+            count = self.engine.intrinsic_picture_count(camera.camera_id)
+            message += f"\n{count} of {MIN_INTRINSIC_PICTURES} intrinsic pictures"
+        self.capture_button.setEnabled(can_capture)
+        self.detection_label.setText(message)
+        self.detection_label.setStyleSheet(f"font-weight: bold; color: {color};")
 
-        ip, ep = self.engine.intrinsic_plan(), self.engine.extrinsic_plan()
-        self.btn_cal_intr.setEnabled(bool(ip.used) and not self._busy)
-        self.btn_cal_extr.setEnabled(bool(ep.used) and not self._busy)
-        self.btn_cal_intr.setToolTip(self._plan_text(ip))
-        self.btn_cal_extr.setToolTip(self._plan_text(ep))
-        lock = self.engine.can_change_pattern()
-        for sp in (self.sp_cols, self.sp_rows, self.sp_square):
-            sp.setEnabled(lock and not self._busy)
+        intrinsic_plan = self.engine.intrinsic_plan()
+        extrinsic_plan = self.engine.extrinsic_plan()
+        has_intrinsic_work = len(intrinsic_plan.cameras_used) > 0
+        has_extrinsic_work = len(extrinsic_plan.cameras_used) > 0
+        self.calibrate_intrinsic_button.setEnabled(has_intrinsic_work and not self._busy)
+        self.calibrate_extrinsic_button.setEnabled(has_extrinsic_work and not self._busy)
+        self.calibrate_intrinsic_button.setToolTip(format_plan(intrinsic_plan))
+        self.calibrate_extrinsic_button.setToolTip(format_plan(extrinsic_plan))
 
-    # ── background work ─────────────────────────────────────────────────────
+        board_editable = self.engine.can_change_pattern() and not self._busy
+        self.cols_spinbox.setEnabled(board_editable)
+        self.rows_spinbox.setEnabled(board_editable)
+        self.square_spinbox.setEnabled(board_editable)
 
-    def _run(self, fn, on_done):
+    # ── running work in the background ──────────────────────────────────────
+
+    def _run_in_background(self, work_function, done_handler):
+        """Runs work_function in a thread, then done_handler(result) in the
+        Qt thread. Only one job at a time (the buttons are disabled)."""
         self._busy = True
+        self._work_done_handler = done_handler
         self._update_buttons()
+        thread = threading.Thread(target=self._run_work, args=(work_function,),
+                                  daemon=True, name="CalibWork")
+        thread.start()
 
-        def work():
-            try:
-                res = fn()
-            except Exception as exc:  # reported in the Qt thread
-                res = exc
-            self._bridge.done.emit(self._finish(on_done), res)
+    def _run_work(self, work_function):
+        try:
+            result = work_function()
+        except Exception as error:      # shown later in the Qt thread
+            result = error
+        self._worker_signal.finished.emit(result)
 
-        threading.Thread(target=work, daemon=True, name="CalibWork").start()
-
-    def _finish(self, on_done):
-        def cb(res):
-            # an exception escaping a Qt slot aborts the whole app (PyQt5)
-            try:
-                self._busy = False
-                self._refresh_lists()
-                self._update_buttons()
-                if isinstance(res, Exception):
-                    raise res
-                on_done(res)
-            except Exception as exc:
-                QMessageBox.critical(self, "Calibration", f"Error: {exc!r}")
-        return cb
+    def _on_work_finished(self, result):
+        # An exception escaping a Qt slot closes the whole app (PyQt5),
+        # so every error is caught here and shown in a dialog.
+        try:
+            self._busy = False
+            self._refresh_capture_lists()
+            self._update_buttons()
+            if isinstance(result, Exception):
+                raise result
+            if self._work_done_handler is not None:
+                self._work_done_handler(result)
+        except Exception as error:
+            QMessageBox.critical(self, "Calibration", "Error: " + repr(error))
 
     # ── capture ─────────────────────────────────────────────────────────────
 
-    def _on_capture(self):
-        cid = self._selected
-        if self.rb_intr.isChecked():
-            def done(cap):
-                if cap is None:
-                    QMessageBox.warning(self, "Capture",
-                                        "The pattern could not be detected "
-                                        "precisely. Try again.")
-            self._run(lambda: self.engine.capture_intrinsic(cid), done)
+    def _on_capture_clicked(self):
+        if self.intrinsic_mode_button.isChecked():
+            self._intrinsic_camera_id = self._selected_camera_id
+            self._run_in_background(self._capture_intrinsic_picture,
+                                    self._on_intrinsic_capture_done)
         else:
-            def done(caps):
-                if not caps:
-                    QMessageBox.warning(self, "Capture",
-                                        "No camera saw the pattern precisely.")
-            self._run(self.engine.capture_extrinsic, done)
+            self._run_in_background(self.engine.capture_extrinsic,
+                                    self._on_extrinsic_capture_done)
 
-    def _refresh_lists(self):
-        self.list_intr.clear()
-        self.list_extr.clear()
-        groups: dict[str, list] = {}
-        for cap in self.engine.captures:
-            if cap.mode == "intrinsic":
-                it = QListWidgetItem(f"{cap.camera_name}   {cap.id}")
-                it.setData(Qt.UserRole, [cap.id])
-                self.list_intr.addItem(it)
+    def _capture_intrinsic_picture(self):
+        # runs in the worker thread
+        return self.engine.capture_intrinsic(self._intrinsic_camera_id)
+
+    def _on_intrinsic_capture_done(self, capture):
+        if capture is None:
+            QMessageBox.warning(self, "Capture",
+                                "The pattern could not be detected precisely. "
+                                "Try again.")
+
+    def _on_extrinsic_capture_done(self, captures):
+        if not captures:
+            QMessageBox.warning(self, "Capture",
+                                "No camera saw the pattern precisely.")
+
+    def _refresh_capture_lists(self):
+        self.intrinsic_list.clear()
+        self.extrinsic_list.clear()
+
+        captures_by_click = {}      # click id -> captures, in click order
+        for capture in self.engine.captures:
+            if capture.mode == "intrinsic":
+                list_item = QListWidgetItem(capture.camera_name + "   " + capture.id)
+                list_item.setData(Qt.UserRole, [capture.id])
+                self.intrinsic_list.addItem(list_item)
             else:
-                groups.setdefault(cap.group or cap.id, []).append(cap)
-        for i, (gid, caps) in enumerate(groups.items(), 1):
-            names = ", ".join(
-                c.camera_name + (f" ({c.detections[0].view})"
-                                 if c.detections[0].view != "main" else "")
-                for c in caps)
-            it = QListWidgetItem(f"#{i}  {gid}   {len(caps)} cam: {names}")
-            it.setData(Qt.UserRole, [c.id for c in caps])
-            self.list_extr.addItem(it)
+                click_id = capture.click_id or capture.id
+                if click_id not in captures_by_click:
+                    captures_by_click[click_id] = []
+                captures_by_click[click_id].append(capture)
 
-    def _delete(self, lst: QListWidget):
-        items = lst.selectedItems()
-        if not items:
+        click_number = 0
+        for click_id, captures in captures_by_click.items():
+            click_number += 1
+            camera_names = []
+            capture_ids = []
+            for capture in captures:
+                name = capture.camera_name
+                view_name = capture.detections[0].view
+                if view_name != "main":
+                    name = name + " (" + view_name + " view)"
+                camera_names.append(name)
+                capture_ids.append(capture.id)
+            text = (f"Capture {click_number} - {click_id} - "
+                    f"{len(captures)} camera(s): " + ", ".join(camera_names))
+            list_item = QListWidgetItem(text)
+            list_item.setData(Qt.UserRole, capture_ids)
+            self.extrinsic_list.addItem(list_item)
+
+    def _on_delete_intrinsic_clicked(self):
+        self._delete_selected_items(self.intrinsic_list)
+
+    def _on_delete_extrinsic_clicked(self):
+        self._delete_selected_items(self.extrinsic_list)
+
+    def _delete_selected_items(self, list_widget: QListWidget):
+        selected_items = list_widget.selectedItems()
+        if not selected_items:
             return
-        if QMessageBox.question(
-                self, "Delete", f"Delete {len(items)} item(s) and their pictures?"
-        ) != QMessageBox.Yes:
+        question = f"Delete {len(selected_items)} item(s) and their pictures?"
+        answer = QMessageBox.question(self, "Delete", question)
+        if answer != QMessageBox.Yes:
             return
-        for it in items:
-            for cap_id in it.data(Qt.UserRole):
-                self.engine.delete_capture(cap_id)
-        self._refresh_lists()
+        for list_item in selected_items:
+            for capture_id in list_item.data(Qt.UserRole):
+                self.engine.delete_capture(capture_id)
+        self._refresh_capture_lists()
         self._update_buttons()
 
-    # ── pattern ─────────────────────────────────────────────────────────────
+    # ── board settings ──────────────────────────────────────────────────────
 
-    def _on_pattern_changed(self, *_):
-        self.engine.set_pattern(PatternSpec(
-            self.sp_cols.value(), self.sp_rows.value(), self.sp_square.value()))
+    def _on_pattern_changed(self, _value):
+        board = PatternSpec(cols=self.cols_spinbox.value(),
+                            rows=self.rows_spinbox.value(),
+                            square_mm=self.square_spinbox.value())
+        self.engine.set_pattern(board)
         self.engine.save()
 
     # ── calibration ─────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _plan_text(plan) -> str:
-        lines = ["Will be calibrated:"]
-        lines += [f"  ✓ {n}  ({d})" for n, d in plan.used] or ["  (none)"]
-        if plan.skipped:
-            lines.append("\nSkipped:")
-            lines += [f"  ✗ {n}  ({r})" for n, r in plan.skipped]
-        return "\n".join(lines)
+    def _confirm(self, title: str, plan) -> bool:
+        question = format_plan(plan) + "\n\nContinue?"
+        answer = QMessageBox.question(self, title, question)
+        return answer == QMessageBox.Yes
 
-    def _confirm(self, title, plan) -> bool:
-        return QMessageBox.question(
-            self, title, self._plan_text(plan) + "\n\nContinue?"
-        ) == QMessageBox.Yes
-
-    def _on_calibrate_intrinsic(self):
+    def _on_calibrate_intrinsic_clicked(self):
         if not self._confirm("Calibrate Intrinsic", self.engine.intrinsic_plan()):
             return
-        self._run(self.engine.calibrate_intrinsics,
-                  lambda res: self._show_results("Intrinsic results", res))
+        self._run_in_background(self.engine.calibrate_intrinsics,
+                                self._on_intrinsic_calibration_done)
 
-    def _on_calibrate_extrinsic(self):
+    def _on_calibrate_extrinsic_clicked(self):
         if not self._confirm("Calibrate Extrinsic", self.engine.extrinsic_plan()):
             return
-        self._run(self.engine.calibrate_extrinsics,
-                  lambda res: self._show_results("Extrinsic results", res))
+        self._run_in_background(self.engine.calibrate_extrinsics,
+                                self._on_extrinsic_calibration_done)
 
-    def _name(self, cid):
-        cam = self.engine.camera(cid)
-        return cam.name if cam else cid
+    def _camera_name(self, camera_id: str) -> str:
+        camera = self.engine.camera(camera_id)
+        if camera is None:
+            return camera_id
+        return camera.name
 
-    def _show_results(self, title, res: dict):
+    def _on_intrinsic_calibration_done(self, results: dict):
         lines = []
-        for cid, r in res.items():
-            if "error" in r:
-                lines.append(f"{self._name(cid)}: ERROR {r['error']}")
-            elif "position_m" in r:
-                x, y, z = r["position_m"]
-                lines.append(f"{self._name(cid)}: position ({x:.3f}, {y:.3f}, "
-                             f"{z:.3f}) m, error {r['rms_px']:.2f} px")
-                if "warning" in r:
-                    lines.append(f"    ⚠ {r['warning']}")
-            else:
-                lines.append(f"{self._name(cid)}: f = {r['focal_px'][0]:.1f} px, "
-                             f"error {r['rms_px']:.2f} px "
-                             f"({r['n_pictures']} pictures)")
-        QMessageBox.information(self, title, "\n".join(lines) or "Nothing done.")
-        self._refresh_results()
+        for camera_id, intrinsics in results.items():
+            name = self._camera_name(camera_id)
+            if "error" in intrinsics:
+                lines.append(name + ": ERROR " + intrinsics["error"])
+                continue
+            focal_length = intrinsics["focal_length_px"][0]
+            lines.append(f"{name}: focal length {focal_length:.1f} px, "
+                         f"error {format_pixels(intrinsics['rms_error_px'])} "
+                         f"({intrinsics['picture_count']} pictures)")
+        self._show_results("Intrinsic results", lines)
 
-    def _refresh_results(self):
-        out = []
-        for cid, r in self.engine.results.items():
-            out.append(f"■ {r.get('name', cid)}  [{r.get('projection', '')}]")
-            intr = r.get("intrinsics")
-            if intr and "K" in intr:
-                K = intr["K"]
-                out.append(f"  f = {K[0][0]:.1f}, {K[1][1]:.1f} px"
-                           f"   c = {K[0][2]:.1f}, {K[1][2]:.1f}")
-                out.append("  dist = " + ", ".join(f"{d:.4f}" for d in intr["dist"]))
-                if "rms_px" in intr:
-                    out.append(f"  rms {intr['rms_px']:.2f} px, "
-                               f"{intr.get('n_pictures', '?')} pictures, "
-                               f"{intr.get('calibrated_at', '')}")
-            ext = r.get("extrinsics")
-            if ext:
-                x, y, z = ext["position_m"]
-                out.append(f"  position = ({x:.3f}, {y:.3f}, {z:.3f}) m"
-                           f"   dist to board {ext['distance_to_board_m']:.2f} m")
-                out.append(f"  rms {ext['rms_px']:.2f} px, {len(ext['captures'])} capture(s),"
-                           f" {ext['calibrated_at']}")
-                if "warning" in ext:
-                    out.append(f"  ⚠ {ext['warning']}")
-            out.append("")
-        self.txt_results.setPlainText("\n".join(out) or "No parameters yet.")
+    def _on_extrinsic_calibration_done(self, results: dict):
+        lines = []
+        for camera_id, extrinsics in results.items():
+            name = self._camera_name(camera_id)
+            if "error" in extrinsics:
+                lines.append(name + ": ERROR " + extrinsics["error"])
+                continue
+            lines.append(f"{name}: position {format_position(extrinsics['camera_position_m'])}, "
+                         f"error {format_pixels(extrinsics['rms_error_px'])}")
+            if "warning" in extrinsics:
+                lines.append("    Warning: " + extrinsics["warning"])
+        self._show_results("Extrinsic results", lines)
 
-    # ── close ───────────────────────────────────────────────────────────────
+    def _show_results(self, title: str, lines: list[str]):
+        if not lines:
+            lines = ["Nothing done."]
+        QMessageBox.information(self, title, "\n".join(lines))
+        self._refresh_parameters_text()
 
-    def reject(self):          # Esc key: close for real (stops the engine)
+    def _refresh_parameters_text(self):
+        lines = []
+        for camera_id, camera_parameters in self.engine.parameters.items():
+            name = camera_parameters.get("name", camera_id)
+            projection = camera_parameters.get("projection", "")
+            lines.append(f"{name} [{projection}]")
+
+            intrinsics = camera_parameters.get("intrinsics")
+            if intrinsics and "camera_matrix" in intrinsics:
+                lines.extend(self._intrinsics_lines(intrinsics))
+
+            extrinsics = camera_parameters.get("extrinsics")
+            if extrinsics:
+                lines.extend(self._extrinsics_lines(extrinsics))
+            lines.append("")
+        if not lines:
+            lines = ["No parameters yet."]
+        self.parameters_text.setPlainText("\n".join(lines))
+
+    @staticmethod
+    def _intrinsics_lines(intrinsics: dict) -> list[str]:
+        camera_matrix = intrinsics["camera_matrix"]
+        focal_x = camera_matrix[0][0]
+        focal_y = camera_matrix[1][1]
+        centre_x = camera_matrix[0][2]
+        centre_y = camera_matrix[1][2]
+        distortion_values = []
+        for value in intrinsics["distortion_coefficients"]:
+            distortion_values.append(f"{value:.4f}")
+        distortion_text = ", ".join(distortion_values)
+        lines = [f"  focal length = {focal_x:.1f}, {focal_y:.1f} px",
+                 f"  principal point = {centre_x:.1f}, {centre_y:.1f} px",
+                 f"  distortion = {distortion_text}"]
+        if "rms_error_px" in intrinsics:
+            lines.append(f"  error {format_pixels(intrinsics['rms_error_px'])}, "
+                         f"{intrinsics.get('picture_count', '?')} pictures, "
+                         f"{intrinsics.get('calibrated_at', '')}")
+        return lines
+
+    @staticmethod
+    def _extrinsics_lines(extrinsics: dict) -> list[str]:
+        distance = extrinsics["distance_to_board_m"]
+        capture_count = len(extrinsics["capture_ids"])
+        lines = [f"  position = {format_position(extrinsics['camera_position_m'])}",
+                 f"  distance to board = {distance:.2f} m",
+                 f"  error {format_pixels(extrinsics['rms_error_px'])}, "
+                 f"{capture_count} capture(s), {extrinsics['calibrated_at']}"]
+        if "warning" in extrinsics:
+            lines.append("  Warning: " + extrinsics["warning"])
+        return lines
+
+    # ── closing ─────────────────────────────────────────────────────────────
+
+    def reject(self):
+        # The Esc key calls reject(), which only hides a dialog: close it
+        # for real so the engine threads stop.
         self.close()
 
-    def closeEvent(self, ev):
-        self._timer_preview.stop()
-        self._timer_status.stop()
+    def closeEvent(self, event):
+        self._preview_timer.stop()
+        self._status_timer.stop()
         self.engine.stop()
-        super().closeEvent(ev)
+        super().closeEvent(event)
