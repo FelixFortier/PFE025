@@ -38,6 +38,7 @@ from PyQt5.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -54,8 +55,7 @@ from flash_calibrator import FlashCalibrator
 from ntp_clock import NTPClock
 from stream_aligner import AlignedSnapshot, StreamAligner
 from sync_metrics import SyncMetricsEngine
-from tmiv_saver import write_tmiv_metadata
-from tmiv_saver import write_tmiv_metadata
+from tmiv_saver import write_tmiv_metadata, TmivEncodeWorker
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  PALETTE
@@ -535,20 +535,7 @@ class RecordingWorker(threading.Thread):
                 except Exception as e:
                     print(f"[RecordingWorker] Close YUV {cam_id}: {e}", flush=True)
 
-            # ── Écriture des métadonnées TMIV ───────────────────────────
-            if self._rec_paths and frame_sizes:
-                _first = next(iter(self._rec_paths.values()), None)
-                if _first:
-                    write_tmiv_metadata(
-                        out_dir     = os.path.dirname(_first),
-                        cameras     = self._cameras,
-                        rec_paths   = self._rec_paths,
-                        frame_sizes = frame_sizes,
-                        n_frames    = max(frame_idx.values()) if frame_idx else self.written,
-                    )
-                    print(f"[RecordingWorker] Close YUV {cam_id}: {e}", flush=True)
-
-            # ── Écriture des métadonnées TMIV ───────────────────────────
+            # ── Écriture des métadonnées TMIV (sequences/T01.json) ───────
             if self._rec_paths and frame_sizes:
                 _first = next(iter(self._rec_paths.values()), None)
                 if _first:
@@ -605,7 +592,10 @@ class MainWindow(QMainWindow):
         self._record_dir: str = ""
         self._rec_queue:  queue.Queue | None = None
         self._rec_worker: RecordingWorker | None = None
-        self._last_snap_ntp: float = 0.0  # déduplication côté producteur
+        self._last_snap_ntp: float = 0.0
+
+        # ── TMIV encode state ─────────────────────────────────────────────
+        self._tmiv_worker: TmivEncodeWorker | None = None
 
         self._flash_calib = FlashCalibrator(self.runtime.streams)
         # Historique des calibrations idéales absolues (fenêtre glissante de 5).
@@ -726,6 +716,25 @@ class MainWindow(QMainWindow):
         self._lbl_rec_elapsed.setVisible(False)
         tb.addWidget(self._lbl_rec_elapsed)
 
+        self._btn_tmiv = QPushButton("🎬  Encode TMIV")
+        self._btn_tmiv.setFixedSize(140, 28)
+        self._btn_tmiv.setEnabled(False)
+        self._btn_tmiv.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {_BG3}; color: {_TEXT2};
+                border: 1px solid {_BORDER}; border-radius: 4px;
+                font-size: 11px; font-weight: bold;
+            }}
+            QPushButton:enabled {{
+                background-color: {_BG3}; color: {_BLUE};
+                border: 1px solid {_BLUE};
+            }}
+            QPushButton:hover {{ background-color: {_BG2}; }}
+            QPushButton:disabled {{ color: {_TEXT2}; border-color: {_BORDER}; }}
+        """)
+        self._btn_tmiv.clicked.connect(self._on_tmiv_encode)
+        tb.addWidget(self._btn_tmiv)
+
         root.addWidget(title_bar)
 
         # ── Métriques globales (au-dessus des flux) ──────────────────────
@@ -767,6 +776,53 @@ class MainWindow(QMainWindow):
         vb_lay.addWidget(self._lbl_val_spread)
 
         root.addWidget(self._validation_bar)
+
+        # ── Barre de progression TMIV (cachée par défaut) ────────────────
+        self._tmiv_bar = QFrame()
+        self._tmiv_bar.setFixedHeight(44)
+        self._tmiv_bar.setStyleSheet(
+            f"QFrame {{ background-color: {_BG2}; "
+            f"border: 1px solid {_BORDER}; border-radius: 4px; }}")
+        self._tmiv_bar.setVisible(False)
+        tmiv_lay = QHBoxLayout(self._tmiv_bar)
+        tmiv_lay.setContentsMargins(14, 6, 14, 6)
+        tmiv_lay.setSpacing(10)
+
+        tmiv_lay.addWidget(_lbl("🎬", 14, _BLUE, bold=True))
+        self._lbl_tmiv_status = _lbl("En attente…", 10, _TEXT2, mono=True)
+        tmiv_lay.addWidget(self._lbl_tmiv_status)
+        tmiv_lay.addSpacing(6)
+
+        self._progress_tmiv = QProgressBar()
+        self._progress_tmiv.setRange(0, 100)
+        self._progress_tmiv.setValue(0)
+        self._progress_tmiv.setFixedHeight(14)
+        self._progress_tmiv.setTextVisible(True)
+        self._progress_tmiv.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: {_BG3};
+                border: 1px solid {_BORDER};
+                border-radius: 3px;
+                color: {_TEXT};
+                font-size: 9px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {_BLUE};
+                border-radius: 3px;
+            }}
+        """)
+        tmiv_lay.addWidget(self._progress_tmiv, stretch=1)
+
+        self._btn_tmiv_cancel = QPushButton("✕")
+        self._btn_tmiv_cancel.setFixedSize(22, 22)
+        self._btn_tmiv_cancel.setStyleSheet(
+            f"QPushButton {{ background: {_BG3}; color: {_TEXT2}; "
+            f"border: 1px solid {_BORDER}; border-radius: 3px; }}"
+            f"QPushButton:hover {{ color: {_RED}; border-color: {_RED}; }}")
+        self._btn_tmiv_cancel.clicked.connect(self._on_tmiv_cancel)
+        tmiv_lay.addWidget(self._btn_tmiv_cancel)
+
+        root.addWidget(self._tmiv_bar)
 
         # ── Splitter vertical : vidéo en haut, graphe en bas ──────────
         splitter = QSplitter(Qt.Vertical)
@@ -1715,6 +1771,8 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
+            self._btn_tmiv.setEnabled(True)
+
             self.setWindowTitle("Cam_Synchro")
             self._lbl_rec_elapsed.setVisible(False)
 
@@ -1758,6 +1816,74 @@ class MainWindow(QMainWindow):
         sd = SettingsDialog(self)
         if sd.exec_():
             self.runtime.restart()
+
+    # ── TMIV Encode ──────────────────────────────────────────────────────────
+
+    def _on_tmiv_encode(self) -> None:
+        if not self._record_dir or not os.path.isdir(self._record_dir):
+            QMessageBox.warning(self, "TMIV", "Aucun dossier d'enregistrement disponible.")
+            return
+
+        from config import load_config_json
+        try:
+            cfg  = load_config_json()
+            tmiv = cfg.get("tmiv", {})
+        except Exception as e:
+            QMessageBox.critical(self, "TMIV", f"Impossible de lire config.json :\n{e}")
+            return
+
+        recordings_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recordings")
+
+        self._tmiv_worker = TmivEncodeWorker(
+            record_dir    = self._record_dir,
+            encoder_exe   = tmiv.get("encoder_exe",  "TmivEncoder.exe"),
+            vvenc_exe     = tmiv.get("vvenc_exe",    "vvencapp.exe"),
+            mux_exe       = tmiv.get("mux_exe",      "TmivMultiplexer.exe"),
+            encode_cfg    = tmiv.get("encode_cfg",   "tmiv_encode.json"),
+            mux_cfg       = tmiv.get("mux_cfg",      "tmiv_mux.json"),
+            recordings_dir = recordings_dir,
+        )
+        self._tmiv_worker.progress.connect(self._on_tmiv_progress)
+        self._tmiv_worker.status.connect(self._on_tmiv_status)
+        self._tmiv_worker.finished.connect(self._on_tmiv_finished)
+
+        self._btn_tmiv.setEnabled(False)
+        self._btn_record.setEnabled(False)
+        self._progress_tmiv.setValue(0)
+        self._lbl_tmiv_status.setText("Démarrage…")
+        self._tmiv_bar.setVisible(True)
+
+        self._tmiv_worker.start()
+
+    def _on_tmiv_cancel(self) -> None:
+        if self._tmiv_worker and self._tmiv_worker.isRunning():
+            self._tmiv_worker.abort()
+
+    def _on_tmiv_progress(self, pct: int) -> None:
+        self._progress_tmiv.setValue(pct)
+
+    def _on_tmiv_status(self, msg: str) -> None:
+        self._lbl_tmiv_status.setText(msg)
+
+    def _on_tmiv_finished(self, success: bool, message: str) -> None:
+        self._tmiv_worker = None
+        self._btn_record.setEnabled(True)
+        self._btn_tmiv.setEnabled(True)
+
+        if success:
+            self._progress_tmiv.setValue(100)
+            self._lbl_tmiv_status.setText("✔  Terminé")
+            self._lbl_val_icon.setText("🎬")
+            self._lbl_val_icon.setStyleSheet(_style(_BLUE, 16, bold=True))
+            self._lbl_val_title.setText("Encodage TMIV terminé")
+            self._lbl_val_detail.setText(message)
+            self._lbl_val_spread.setText("")
+            self._validation_bar.setVisible(True)
+            QTimer.singleShot(20000, lambda: self._tmiv_bar.setVisible(False))
+            QTimer.singleShot(20000, lambda: self._validation_bar.setVisible(False))
+        else:
+            self._lbl_tmiv_status.setText(f"✘  {message}")
+            QMessageBox.critical(self, "TMIV — Erreur", message)
 
     def rebuild_graph_state(self):
 

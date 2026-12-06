@@ -5,6 +5,13 @@
     "SYNC_BUFFER_SEC": 5.0,
     "JITTER_WINDOW_SIZE": 60,
     "PLAYOUT_DELAY_MS": 5000,
+    "tmiv": {
+        "encoder_exe":  "C:/Users/user/Documents/GitHub/tmiv/build/source/Encoder/Release/TmivEncoder.exe",
+        "mux_exe":      "C:/Users/user/Documents/GitHub/tmiv/build/source/Multiplexer/Release/TmivMultiplexer.exe",
+        "vvenc_exe":    "vvencapp.exe",
+        "encode_cfg":   "tmiv_encode.json",
+        "mux_cfg":      "tmiv_mux.json"
+    },
     "models": [
         {
             "name": "Ottica 4K",
@@ -35,7 +42,7 @@
             "url": "10.180.145.13:5962",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": false
+            "enabled": true
         },
         {
             "id": "ottica_4k_2",
@@ -46,7 +53,7 @@
             "url": "10.180.145.58:5962",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": false
+            "enabled": true
         },
         {
             "id": "insta360_pro2_1",
