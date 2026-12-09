@@ -57,7 +57,6 @@ from ntp_clock import NTPClock
 from stream_aligner import AlignedSnapshot, StreamAligner
 from sync_metrics import SyncMetricsEngine
 from tmiv_saver import write_tmiv_metadata
-from tmiv_saver import write_tmiv_metadata
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  PALETTE
@@ -395,17 +394,12 @@ class RecordingWorker(threading.Thread):
         Extrait du run() pour permettre l'initialisation tardive d'une caméra
         qui n'avait pas encore de frame au premier snapshot.
         Les dimensions doivent être paires (requis par YUV420 / TMIV).
-        Les dimensions doivent être paires (requis par YUV420 / TMIV).
         """
         path = self._rec_paths.get(cam.camera_id)
         if not path:
             return
         h, w = tf.frame.shape[:2]
 
-        # Fichier binaire brut : chaque frame = Y(w×h) + U(w/2×h/2) + V(w/2×h/2)
-        yuv_files[cam.camera_id]   = open(str(path), 'wb')
-        frame_sizes[cam.camera_id] = (w, h)
-        frame_idx[cam.camera_id]   = 0
         # Fichier binaire brut : chaque frame = Y(w×h) + U(w/2×h/2) + V(w/2×h/2)
         yuv_files[cam.camera_id]   = open(str(path), 'wb')
         frame_sizes[cam.camera_id] = (w, h)
@@ -418,10 +412,6 @@ class RecordingWorker(threading.Thread):
             csv_files[cam.camera_id] = f
 
     def run(self):
-        yuv_files:   dict = {}   # camera_id → file handle (binaire brut I420)
-        frame_sizes: dict = {}   # camera_id → (width, height)
-        csv_files:   dict = {}   # camera_id → file handle
-        frame_idx:   dict = {}   # camera_id → int
         yuv_files:   dict = {}   # camera_id → file handle (binaire brut I420)
         frame_sizes: dict = {}   # camera_id → (width, height)
         csv_files:   dict = {}   # camera_id → file handle
@@ -484,26 +474,12 @@ class RecordingWorker(threading.Thread):
                 # cv2.cvtColor libère le GIL → conversion C réellement parallèle.
                 # Chaque frame BGR→I420 : ~2-5 ms/cam, écriture I/O directe.
                 # Format : Y plane (w×h) + U plane (w/2×h/2) + V plane (w/2×h/2).
-                # ── Conversion YUV420p (I420) et écriture brute ───────
-                # cv2.cvtColor libère le GIL → conversion C réellement parallèle.
-                # Chaque frame BGR→I420 : ~2-5 ms/cam, écriture I/O directe.
-                # Format : Y plane (w×h) + U plane (w/2×h/2) + V plane (w/2×h/2).
                 def _encode_cam(cam):
                     tf = snapshot.frames.get(cam.camera_id)
                     if tf is None or cam.camera_id not in yuv_files:
                         return
                     yuv_file = yuv_files[cam.camera_id]
-                    yuv_file = yuv_files[cam.camera_id]
 
-                    # Conversion BGR → YUV420p planar I420 (non compressé)
-                    # Les dimensions doivent être paires (requis par YUV420).
-                    yuv = cv2.cvtColor(tf.frame, cv2.COLOR_BGR2YUV_I420)
-                    yuv_file.write(yuv.tobytes())
-
-                    idx        = frame_idx[cam.camera_id]
-                    h_frame    = tf.frame.shape[0]
-                    mean_luma  = float(yuv[:h_frame].mean())  # plan Y uniquement
-                    csv_f      = csv_files.get(cam.camera_id)
                     # Conversion BGR → YUV420p planar I420 (non compressé)
                     # Les dimensions doivent être paires (requis par YUV420).
                     yuv = cv2.cvtColor(tf.frame, cv2.COLOR_BGR2YUV_I420)
@@ -535,19 +511,6 @@ class RecordingWorker(threading.Thread):
                     yuv_f.flush()
                     yuv_f.close()
                 except Exception as e:
-                    print(f"[RecordingWorker] Close YUV {cam_id}: {e}", flush=True)
-
-            # ── Écriture des métadonnées TMIV ───────────────────────────
-            if self._rec_paths and frame_sizes:
-                _first = next(iter(self._rec_paths.values()), None)
-                if _first:
-                    write_tmiv_metadata(
-                        out_dir     = os.path.dirname(_first),
-                        cameras     = self._cameras,
-                        rec_paths   = self._rec_paths,
-                        frame_sizes = frame_sizes,
-                        n_frames    = max(frame_idx.values()) if frame_idx else self.written,
-                    )
                     print(f"[RecordingWorker] Close YUV {cam_id}: {e}", flush=True)
 
             # ── Écriture des métadonnées TMIV ───────────────────────────
