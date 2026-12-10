@@ -33,12 +33,12 @@
             "id": "ottica_4k_1",
             "name": "Ottica 4K #1",
             "model": "Ottica 4K",
-            "ip": "10.180.145.13",
+            "ip": "10.180.145.13:5961",
             "protocol": "ndi",
-            "url": "10.180.145.13:5962",
+            "url": "10.180.145.13:5961",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": false
+            "enabled": true
         },
         {
             "id": "ottica_4k_2",
@@ -46,10 +46,10 @@
             "model": "Ottica 4K",
             "ip": "10.180.145.58",
             "protocol": "ndi",
-            "url": "10.180.145.58:5962",
+            "url": "10.180.145.58:5961",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": false
+            "enabled": true
         },
         {
             "id": "insta360_pro2_1",
