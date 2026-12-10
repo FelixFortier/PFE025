@@ -59,6 +59,7 @@ if _NDI_SRC:
     if _NDI_SRC not in os.environ.get("PATH", ""):
         os.environ["PATH"] = _NDI_SRC + os.pathsep + os.environ.get("PATH", "")
 
+print("IMPORTING ndi_camera_stream")
 from ndi_camera_stream import NdiCameraStream
 from PyQt5.QtWidgets import QApplication
 from rtp_camera_stream import RtpCameraStream

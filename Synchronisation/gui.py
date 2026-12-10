@@ -32,6 +32,7 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QImage, QPixmap, QColor
 from PyQt5.QtWidgets import (
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -58,6 +59,8 @@ from stream_aligner import AlignedSnapshot, StreamAligner
 from sync_metrics import SyncMetricsEngine
 from tmiv_saver import write_tmiv_metadata
 from tmiv_saver import write_tmiv_metadata
+from flash_calibrator import ROI
+from ROIDialog import ROIDialog
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  PALETTE
@@ -257,6 +260,21 @@ class CameraWidget(QFrame):
         bb.setContentsMargins(8, 0, 8, 0)
         bb.setSpacing(0)
 
+        self._btn_set_roi = QPushButton("\u26f6 Set ROI")
+        #self._btn_set_roi.setFixedSize(140, 28)
+        self._btn_set_roi.setStyleSheet(f"""
+            QPushButton {{
+                background-color: #238636; color: white;
+                border: none; border-radius: 4px;
+                font-size: 11px; font-weight: bold;
+            }}
+            QPushButton:hover   {{ background-color: {_BLUE}; }}
+            QPushButton:pressed {{ background-color: #196127; }}
+        """)
+        self._btn_set_roi.clicked.connect(self._on_set_roi)
+        tb.addWidget(self._btn_set_roi)
+
+        
         self._lbl_utc = _lbl("UTC --:--:--.---", 13, _GOLD, bold=True, mono=True)
         bb.addWidget(self._lbl_utc)
         bb.addSpacing(8)
@@ -271,6 +289,30 @@ class CameraWidget(QFrame):
 
         root.addWidget(bot)
 
+    def _on_set_roi(self):
+
+        tf = self._camera.latest_frame()
+        if tf is None:
+            QMessageBox.warning(
+                self,
+                "ROI",
+                "No frame available."
+            )
+            return
+
+        roiFrame = tf.frame
+        roiPixmap = _cv_to_pixmap(
+            tf.frame,
+            tf.frame.shape[1],  # full width
+            tf.frame.shape[0],  # full height
+            True
+        )
+        roid = ROIDialog(roiFrame, roiPixmap,self)
+
+        if roid.exec_() == QDialog.Accepted:
+            self._camera.roi = roid.roi()
+            QMessageBox.warning(self, "ROI", f"X : {self._camera.roi.x}, Y : {self._camera.roi.y}, W : {self._camera.roi.width}, H : {self._camera.roi.height}")
+
     # ── Refresh ───────────────────────────────────────────────────────────
 
     def refresh(self, tf: TimestampedFrame | None = None,
@@ -281,23 +323,24 @@ class CameraWidget(QFrame):
         now_m = time.monotonic()
 
         if tf is not None:
-            vw, vh = self._video.width(), self._video.height()
-            if vw > 0 and vh > 0:
-                self._video.setPixmap(_cv_to_pixmap(tf.frame, vw, vh, self._keep_ratio))
+            if tf.sequence_number != self._last_seq :
+                vw, vh = self._video.width(), self._video.height()
+                if vw > 0 and vh > 0:
+                    self._video.setPixmap(_cv_to_pixmap(tf.frame, vw, vh, self._keep_ratio))
 
-            utc = datetime.datetime.fromtimestamp(
-                tf.ntp_timestamp, tz=datetime.timezone.utc)
-            self._lbl_utc.setText("UTC " + utc.strftime("%H:%M:%S.%f")[:-3])
+                utc = datetime.datetime.fromtimestamp(
+                    tf.ntp_timestamp, tz=datetime.timezone.utc)
+                self._lbl_utc.setText("UTC " + utc.strftime("%H:%M:%S.%f")[:-3])
 
-            src = getattr(tf, "timestamp_source", "host_ntp")
-            badge_css, badge_txt = self._SRC_BADGE.get(
-                src, (f"color:{_TEXT2};", src))
-            self._badge.setText(badge_txt)
-            self._badge.setStyleSheet(badge_css + self._BADGE_COMMON)
-
-            if tf.sequence_number != self._last_seq:
                 self._last_seq = tf.sequence_number
                 self._last_frame_mono = now_m
+
+                src = getattr(tf, "timestamp_source", "host_ntp")
+                badge_css, badge_txt = self._SRC_BADGE.get(
+                    src, (f"color:{_TEXT2};", src))
+                self._badge.setText(badge_txt)
+                self._badge.setStyleSheet(badge_css + self._BADGE_COMMON)
+                
             if self._last_frame_mono > 0:
                 age_ms = (now_m - self._last_frame_mono) * 1000
                 age_color = (_GREEN if age_ms < 200
@@ -1411,11 +1454,14 @@ class MainWindow(QMainWindow):
         # la médiane RTCP converge ; avant cela, les timestamps Insta dérivent.
         _RTCP_MIN_SR = 20
         rtcp_warn = []
+        roi_count = 0
         for _cam in self.runtime.streams:
             if hasattr(_cam, 'sr_count') and hasattr(_cam, 'name'):
                 _sc = _cam.sr_count
                 if 0 < _sc < _RTCP_MIN_SR:
                     rtcp_warn.append(f"{_cam.name}: {_sc}/{_RTCP_MIN_SR} SRs")
+            if _cam.roi is not None:
+                roi_count = roi_count+1
         if rtcp_warn:
             print(f"[FlashCalib] WARNING: RTCP not yet stable — "
                   f"{', '.join(rtcp_warn)} — wait ~{_RTCP_MIN_SR * 5}s",
@@ -1429,7 +1475,6 @@ class MainWindow(QMainWindow):
             self._validation_bar.setVisible(True)
             self._validation_bar.raise_()
             # On laisse quand même démarrer : l'utilisateur est prévenu.
-
         ok = self._flash_calib.start()
         print(f"[FlashCalib] start() → {ok}", flush=True)
         if not ok:
@@ -1446,7 +1491,7 @@ class MainWindow(QMainWindow):
         self._btn_flash.setText("\u26a1  Cancel")
         self._lbl_val_icon.setText("\u26a1")
         self._lbl_val_icon.setStyleSheet(_style(_GOLD, 16, bold=True))
-        self._lbl_val_title.setText("Flash Calibration in progress… Turn the light off or on in a single action!")
+        self._lbl_val_title.setText(f"Flash Calibration in progress… | Turn the light Off or On in a single action! | {roi_count}/{len(self.runtime.streams)} cameras with ROI set")
         self._lbl_val_detail.setText("0/0 cameras triggered · 0.0s")
         self._lbl_val_spread.setText("")
         self._validation_bar.setVisible(True)
@@ -1887,8 +1932,8 @@ class MainWindow(QMainWindow):
         self._max_off_window.clear()
         self._last_align_state = self.runtime.aligner.is_enabled
 
-        self._flash_calib = FlashCalibrator(self.runtime.streams
-                                            )
+        self._flash_calib = FlashCalibrator(self.runtime.streams)
+        
         print(f"[GUI] Graph state rebuilt for {len(self.runtime.streams)} cameras.",flush=True,)
     
     def rebuild_grid(self):
