@@ -23,11 +23,27 @@ EXPORT_FOLDER_NAME = "tmiv_export"
 TEMPLATE_FOLDER = Path("ctc") / "miv_main_anchor"
 # CTC A01 (ClassroomVideo, ERP): texture and geometry QPs per rate point. Geometry needs far lower QPs.
 DEFAULT_QPS = {"tex": [26, 30, 38, 51], "geo": [7, 10, 16, 27]}
+ENCODING_MODES = ("fast", "reference")
+# Fast mode (speed study 2026-12-11, docs/pipeline_plan.md): whole views, no pruning, no patch-margin
+# filter, atlases sized to the views. Same 8 frames: encoder 179 → 58 s, VVenC 46 → 3 s, −0.2 dB.
+FAST_SETTINGS = {"PrunerMethod": "NoPruner", "NoPruner": {}, "ViewOptimizerMethod": "NoViewOptimizer",
+                 "NoViewOptimizer": {}, "patchMarginEnabledFlag": False, "informationPruning": False}
+FAST_UNUSED = ("HierarchicalPruner", "ServerSideInpainter")       # removed: TMIV warns about unused keys
 
 
 class TmivExportFolder:
     def __init__(self, recording_folder: Path):
         self.path = (Path(recording_folder) / EXPORT_FOLDER_NAME).resolve()
+
+    @property
+    def input_dir(self) -> Path:
+        """Where TMIV reads the source videos (a chunk folder points at its export)."""
+        return self.path
+
+    @property
+    def config_dir(self) -> Path:
+        """Where TMIV reads sequences/T01.json (configDirectory)."""
+        return self.path
 
     def texture_path(self, camera_id: str, width: int, height: int) -> Path:
         return self.path / CONTENT_ID / f"{camera_id}_texture_{width}x{height}_yuv420p.yuv"
@@ -86,6 +102,40 @@ class TmivConfigTemplates:
         config["inputViewportParamsPathFmt"] = "sequences/{1}.json"
         config["inputPoseTracePathFmt"] = "pose_traces/{1}{3}.csv"
         return config
+
+
+def fit_atlas_sizes(view_sizes: list[tuple[int, int]], block_size: int, max_atlases: int,
+                    max_luma_picture_size: int) -> list[list[int]] | None:
+    """Atlas sizes holding every view whole: views stacked (tallest first) on the least-filled atlas,
+    width = widest view, height = the tallest stack, both rounded up to the block size, + one spare
+    block row (TMIV's packer needs a little room: 1920×2496 works for our rig, the exact stack does
+    not). None when that is bigger than the level allows (then the views need pruning)."""
+    if not view_sizes:
+        return None
+    up = lambda v: -(-int(v) // block_size) * block_size
+    width = up(max(w for w, _ in view_sizes))
+    stacks = [0] * max_atlases
+    for _, height in sorted(view_sizes, key=lambda s: -s[1]):
+        stacks[stacks.index(min(stacks))] += height
+    used = [h for h in stacks if h > 0]
+    height = up(max(used)) + block_size
+    if width * height > max_luma_picture_size:
+        return None
+    return [[width, height] for _ in used]
+
+
+def fast_encode_config(reference: dict, cameras: list[dict]) -> tuple[dict, list[str]]:
+    """The fast-mode encoder config, or the reference one (+ a warning) when the views do not fit
+    whole in the atlases the level allows (e.g. full-resolution Instas)."""
+    sizes = fit_atlas_sizes([tuple(c["Resolution"]) for c in cameras], int(reference["blockSize"]),
+                            int(reference["maxAtlases"]), int(reference["maxLumaPictureSize"]))
+    if sizes is None:
+        return reference, ["fast encoding needs the views to fit whole in the atlases (lower the Insta "
+                           "resolution): using the reference (pruning, much slower) settings"]
+    config = {k: v for k, v in reference.items() if k not in FAST_UNUSED}
+    config.update(FAST_SETTINGS)
+    config["overrideAtlasFrameSizes"] = sizes
+    return config, []
 
 
 def check_encoder_limits(encode_config: dict, cameras: list[dict]) -> list[str]:

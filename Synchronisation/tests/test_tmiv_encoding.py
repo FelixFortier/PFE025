@@ -23,9 +23,10 @@ FAKE = textwrap.dedent("""
     if "--json" in args:
         i = args.index("--json"); Path(args[i + 1]).parent.mkdir(parents=True, exist_ok=True)
         Path(args[i + 1]).write_text(args[i + 2])
+    content = args[args.index("--bytes") + 1].encode() if "--bytes" in args else b"x" * 1000
     for path in args[args.index("--create") + 1:] if "--create" in args else []:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_bytes(b"x" * 1000)
+        Path(path).write_bytes(content)
     if role == "encoder":
         print("Maximum luma samples per frame is 8912896")
 """)
@@ -62,13 +63,14 @@ def pipeline(tmp_path, monkeypatch):
         return [sys.executable, str(script), role, *extra, *(["--fail"] if state["fail"] == role else []),
                 "--create", *map(str, creates)]
 
-    def fake_encoder(tools_, folder_, frames, threads, **_):
+    def fake_encoder(tools_, folder_, frames, threads, start_frame=0, **_):
+        state.setdefault("ranges", []).append((start_frame, frames))
         info = folder_.vsb_info_path(ENCODE, frames)
         data = [video_data_path(folder_, ENCODE, frames, v) for v in state["atlases"]]
         return fake("encoder", [folder_.bitstream_path(ENCODE, frames, "RP0"), *data],
                     ["--json", str(info), json.dumps(state["atlases"])])
 
-    def fake_vvenc(tools_, folder_, encode, mux, vsb, qp, rate, frames, fps, threads):
+    def fake_vvenc(tools_, folder_, encode, mux, vsb, qp, rate, frames, fps, threads, preset=None):
         state.setdefault("qps", []).append(qp)
         return fake("vvenc", [video_bitstream_path(folder_, mux, frames, rate, vsb)], ["-b", "x"])
 
@@ -80,7 +82,8 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(encoding, "encoder_command", fake_encoder)
     monkeypatch.setattr(encoding, "vvenc_command", fake_vvenc)
     monkeypatch.setattr(encoding, "multiplexer_command",
-                        lambda t, f, frames, rate, threads: fake("mux", [f.bitstream_path(MUX, frames, rate)]))
+                        lambda t, f, frames, rate, threads: fake("mux", [f.bitstream_path(MUX, frames, rate)],
+                                                                 ["--bytes", f"H{f.path.name}"]))
     monkeypatch.setattr(encoding, "decoder_command", fake_decoder)
     return TmivEncodingPipeline(folder, tools), state, folder, texture
 
@@ -105,7 +108,7 @@ def test_smoke_test_runs_the_chain_in_order_with_logs(pipeline):
     assert state["calls"] == ["encoder", "vvenc", "vvenc", "mux", "decoder"]
     assert state["qps"] == [26, 7]                                   # texture RP1, geometry RP1
     assert result.frames == 8 and result.bitstream.parts[-3:] == ("T01", "RP1", "TMIV_A8_T01_RP1.bit")
-    assert result.kbps == pytest.approx(8e-3 * 1000 * 2 / 8) and result.check_psnr_db > 100
+    assert result.kbps == pytest.approx(8e-3 * result.bitstream_bytes * 2 / 8) and result.check_psnr_db > 100
     assert any("Maximum luma samples" in w for w in result.warnings)
     assert folder.bitstream_path(ENCODE, 8, "RP0").with_suffix(".log").read_text().count("encoder running") == 1
 
@@ -123,3 +126,20 @@ def test_no_geometry_atlas_and_a_failing_program_are_clear_errors(pipeline):
 def test_needs_a_complete_export(tmp_path):
     with pytest.raises(TmivEncodingError, match="export.json"):
         TmivEncodingPipeline(TmivExportFolder(tmp_path), TmivToolPaths(None, None, None, None, None))
+
+
+def test_fast_mode_chunks_join_and_checks_the_first_chunk(pipeline):
+    from tmiv.tmiv_encoding import chunk_ranges, encoder_workers
+    pipe, state, folder, _ = pipeline
+    assert chunk_ranges(23, 8) == [(0, 8), (8, 8), (16, 7)]
+    assert encoder_workers(28, 32, 7.37e6, 16, 36.0) == 8                 # memory-bound: 3.55 GB each
+    assert encoder_workers(2, 32, 7.37e6, 16, 36.0) == 2 and encoder_workers(28, 32, 7.37e6, 16, 1.0) == 1
+    result = pipe.run_fast(Progress(), chunk_frames=8, check_view="cam")
+    assert sorted(state["ranges"]) == [(0, 8), (8, 8), (16, 7)]
+    assert state["calls"].count("encoder") == 3 and state["calls"].count("vvenc") == 6
+    assert state["calls"].count("mux") == 3 and state["calls"].count("decoder") == 1
+    assert result.bitstream.read_bytes() == b"Hc000c001c002"                  # later headers dropped
+    assert result.mode == "fast" and result.chunks == 3 and result.frames == 23
+    assert result.bitstream.parts[-4:] == ("A23", "T01", "RP1", "TMIV_A23_T01_RP1.bit")
+    assert not list((folder.path / "chunks").rglob("*RP0_tex*.yuv"))         # raw atlases deleted
+    assert state["render"].parent.parts[-4] == "c000"                        # check on the first chunk
