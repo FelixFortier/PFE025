@@ -225,3 +225,55 @@ Store each Insta's access units plus their RTP/NTP timestamps while recording, a
 - The main build branch is `calibration_mi_sesssion`. As of 2026-12-10 it has **uncommitted** phase 1 step 1 work (recorder, `shared/`, `recording_files/`, `tests/`, the Insta `flip: true` in config.json, a settings-window fix). This issue should branch from a commit that contains that work, so **ask the user to commit first**, then ask which branch name to create. Do not create, switch or commit yourself without an explicit yes.
 - Recording throughput is also listed as an open item in `docs/pipeline_plan.md` section 3. If this issue changes the recording format (option D) or the data contract (option A1), that plan must be updated, with the user's OK.
 - First step for the new session: present the options above to the user, with sizes and trade-offs, and let them choose. Don't start coding.
+
+---
+
+## 7. Outcome (2026-12-10, branch `stream_optimisation`)
+
+Built: option B (one process per Insta) + A3 (lighter preview), then two recorder fixes (below). A1, A2 and A4 were not needed.
+
+- `Synchronisation/process_camera_stream.py`: `ProcessCameraStream` (main-app stand-in, same API as `RtpCameraStream`) and the child side. The child reuses `RtpCameraStream` through a subclass that overrides only `_decode_au`. It converts and flips straight into a shared-memory ring slot (OpenCV I420→BGR matches PyAV's bgr24 within 3 grey levels on a live frame). `rtp_camera_stream.py` is unchanged.
+- `config.json`: `"separate_process": true` on the Insta model (remove it to go back to in-process). `main.py` picks the class from it.
+- `gui.py` `_cv_to_pixmap`: keeps every n-th pixel (at least 2× the tile size) before the area resize.
+- **Data contract:** frames are still BGR and flipped. New: a frame from a separate-process stream is a **read-only** view. A consumer that keeps a frame longer than ~1 s after it leaves the buffer must copy it. The recorder keeps frames only ~0.3 s, and flash calibration and the intrinsics tool copy what they keep.
+
+Measured live (15–25 s windows):
+
+| Test | Before | After |
+|---|---|---|
+| 3 Instas headless | 13–14 fps, ~50 resyncs / 15 s | **30 fps each, 0 resyncs, reader 32 AU/s** |
+| 5 cameras headless | Instas 8–10, Otticas 24 | **Instas 30, Otticas 60** |
+| Full GUI (alignment off / on) | Instas 9, Qt 10 ms timer ~2.5×/s | **Instas 30, Otticas 60, timer ~1000 of 1500 ticks, median lateness 0 ms** |
+| Newest-frame age, 1 Insta | in-process 28 / 83 ms (2 runs) | separate process 18 / 21 ms; frame spacing identical (30.8 ms) |
+
+Also measured: GIL switch interval 1 ms gave 20–21 fps but the reader fell behind (29 of 32 AU/s); 2 ms gave ~15 fps. Before the change, `_refresh_video` took ~240 ms per call, ~48 ms per camera in `_cv_to_pixmap`.
+
+Found on the way: `RtpCameraStream`'s decoder teardown (PyAV freeing the codec when `_session_loop` returns, after the RTSP TEARDOWN) sometimes hangs **while holding the GIL** (2 of 3 clean stops in one run). In the old single process this can freeze the whole app on exit or on a reconnect. The child process handles it as follows:
+- the main app terminates a child that hasn't stopped within 3 s;
+- a child that is silent for 10 s is terminated and restarted once;
+- a child whose main app is gone ends itself with `TerminateProcess`.
+
+### Recording throughput
+
+Measured with the real app, GUI and alignment on, recording 10 s through the GUI's own record handler (`rec_probe.py`):
+
+| Variant | Snapshots written/s | Dropped | Different Insta frames/s in the file |
+|---|---|---|---|
+| Before (snapshot copy + numpy mean), with disk | 19.0 | 0 | 18–18.5 |
+| **After (no copy + `cv2.mean`), 2 runs** | **29.6 / 29.4** | **0 / 0** | 23.0–23.9 |
+
+After the change: Instas 30 fps and Otticas 60 fps during recording; disk 1.06 GB/s (the disk does ~2 GB/s); writer 27 ms median per 5-camera snapshot (budget 33 ms); machine 58–60 % busy across its 16 logical CPUs.
+
+What changed:
+- `gui.py` `_push_snapshot_to_rec` no longer copies the 5 frames (~72 MB, 48–52 ms per snapshot, which capped recording at ~19/s). The comment there explains why this is safe: no stream writes into a buffered frame; separate-process frames are read-only; a ring slot lives ~6 s and the queue holds ~0.3 s.
+- `recording_file_writer.py`: the mean luma uses `cv2.mean` (same value, 0.2 instead of 4.4 ms per 4K frame).
+
+Checked and **not** changed: the YUV→BGR (Insta process) → I420 (recorder) round trip. Nothing depends on it, but every live consumer uses BGR: preview, flash calibration, intrinsics tool, pose-calibration capture, `CameraImagePreparer`. Removing it would take a second ring, a new `TimestampedFrame` field and a recorder special case, to save about 0.2–0.6 of a core. Not worth it.
+
+### Open points
+
+- **Insta frames repeat in recordings:** 19–22 % of rows reuse the previous Insta frame, so a clip has ~23–24 different Insta frames/s, not 30. The cause is Insta timestamp irregularity (median spacing 30.8 ms, gaps up to ~127 ms; the "timestamp went backwards" flag also appears once per recording). One unchecked lead: `_timestamp` falls back to arrival times when the camera sends no RTP timestamp. This now caps the TMIV clip rate. Separate issue.
+- A flash-calibration result in both modes (`separate_process` on/off).
+- Long sessions with Insta reconnects (the decoder-teardown hang above).
+
+Probes added in `stream_performance_probes\`: `process_fps.py` (fps, CPU incl. children, frame age, stop time), `gui_handlers.py` (time per GUI handler), `crash_probe.py` (children must exit when the main app vanishes; dumps child stacks), `rec_probe.py` (recording throughput; options `nodisk`, `nocopy`, `fastmean`; recordings go to a folder you pass, not the repo). `diag.py` accepts `sw_<ms>`. Probes that start the app must keep their `if __name__ == "__main__":` guard, because each child re-imports the launching script.

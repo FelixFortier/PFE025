@@ -67,6 +67,7 @@
             "bandwidth": "",
             "decoder": "pyav",
             "hw_accel": "",
+            "separate_process": true,
             "projection": "equirect",
             "resolution": [
                 3840,

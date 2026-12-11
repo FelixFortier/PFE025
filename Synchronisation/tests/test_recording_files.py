@@ -149,3 +149,19 @@ def test_legacy_folder_without_manifest_is_refused(tmp_path: Path):
     (tmp_path / "Insta_1.yuv").write_bytes(b"")
     with pytest.raises(FileNotFoundError):
         RecordingFolder(tmp_path)
+
+
+def test_read_only_frames_are_recorded_and_luma_matches_numpy(tmp_path: Path):
+    """Separate-process streams hand over read-only frames, uncopied; mean_luma is computed with cv2.mean."""
+    writer = new_writer(tmp_path)
+    frames = {camera_id: frame(camera_id, 7, 1.0) for camera_id in SIZES}
+    for timestamped in frames.values():
+        timestamped.frame.flags.writeable = False
+    assert writer.write_snapshot(snapshot(1.0, **frames), True, 0)
+    writer.close(dropped_total=0)
+
+    for camera_id, (width, height) in SIZES.items():
+        expected_i420 = cv2.cvtColor(frames[camera_id].frame, cv2.COLOR_BGR2YUV_I420)
+        assert (tmp_path / f"{camera_id}.yuv").read_bytes() == expected_i420.tobytes()
+        logged_luma = float((tmp_path / f"{camera_id}.csv").read_text().splitlines()[1].split(",")[2])
+        assert logged_luma == pytest.approx(float(expected_i420[:height].mean()), abs=0.005)
