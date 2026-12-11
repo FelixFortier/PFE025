@@ -92,6 +92,9 @@ class TmivConfigTemplates:
     def encode(self) -> dict:
         config = self._load("A_1_TMIV_encode.json")
         config["inputSequenceConfigPathFmt"] = "sequences/{1}.json"
+        # Our cameras are 8-bit: with chroma scaling on, TmivDecoder returns the colour planes 4× too
+        # small (U/V ≈ 32 instead of 128: a green picture), measured 2026-12-11. Off: U/V PSNR 48.5 dB.
+        config["chromaScaleEnabledFlag"] = False
         return config
 
     def mux(self) -> dict:

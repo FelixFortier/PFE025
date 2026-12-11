@@ -32,7 +32,7 @@ class Progress:
         self.stage, self.last, self.started = stage, -25, time.time()
 
     def __call__(self, pct: int, message: str) -> None:
-        if pct >= self.last + 25 or pct >= 100:
+        if pct >= self.last + 25 or pct >= 100 or self.stage in ("encode", "preview"):
             self.last = pct
             print(f"  [{self.stage} {time.time() - self.started:5.0f} s] {pct:3d}% {message}", flush=True)
 
@@ -52,6 +52,12 @@ def main() -> None:
     parser.add_argument("--encoding", default="fast", choices=("fast", "reference"))
     parser.add_argument("--skip-depth", action="store_true", help="reuse the depth already in <recording>/depth")
     parser.add_argument("--skip-validation", action="store_true")
+    parser.add_argument("--skip-export", action="store_true", help="reuse the existing export")
+    parser.add_argument("--skip-encode", action="store_true")
+    parser.add_argument("--preview", nargs="*", metavar="CAMERA",
+                        help="render a virtual camera gliding between two cameras into an MP4 "
+                             "(default: the two Otticas; e.g. --preview insta360_pro2_1 ottica_4k_2)")
+    parser.add_argument("--preview-frames", type=int, default=60)
     parser.add_argument("--skip-check", action="store_true", help="no decoder check (it decodes the whole first chunk)")
     args = parser.parse_args()
 
@@ -95,6 +101,29 @@ def main() -> None:
         for warning in summary["warnings"][:8]:
             print(f"  warning: {warning[:140]}")
 
+    if args.skip_export:
+        export = json.loads((recording_path / "tmiv_export" / "export.json").read_text(encoding="utf-8"))
+        print(f"export: reused, {len(export['cameras'])} cameras, {export['frames']} frames")
+    else:
+        export = run_export(args, recording, rig, settings, tools, totals)
+
+    if not args.skip_encode:
+        run_encode(args, recording, settings, tools, export, totals)
+
+    if args.preview is not None:
+        from tmiv.tmiv_preview import TmivPreview
+        started = time.time()
+        ends = args.preview or [c for c in export["cameras"] if c.startswith("ottica")][:2]
+        video = TmivPreview(TmivExportStep(recording, settings, tools).folder, tools).run(
+            Progress("preview"), ends[0], ends[-1], frames=args.preview_frames)
+        totals["preview"] = time.time() - started
+        print(f"  preview: {video}")
+
+    print("time: " + ", ".join(f"{k} {v:.0f} s" for k, v in totals.items()))
+
+
+def run_export(args, recording, rig, settings, tools, totals):
+    from tmiv.tmiv_export_step import TmivExportStep
     started = time.time()
     scales = {c.camera_id: args.ottica_scale if c.projection == "perspective" else args.insta_scale for c in rig.cameras}
     export = TmivExportStep(recording, settings, tools, scales=scales, encoding=args.encoding).run_all(Progress("export"))
@@ -103,7 +132,13 @@ def main() -> None:
           f"encoding {export['encoding']}")
     for warning in [w for w in export["warnings"] if "fast encoding" in w or "prune" in w]:
         print(f"  warning: {warning[:140]}")
+    return export
 
+
+def run_encode(args, recording, settings, tools, export, totals):
+    from tmiv.tmiv_encoding import TmivEncodingPipeline
+    from tmiv.tmiv_export_step import TmivExportStep
+    from tmiv.tmiv_validation import TmivValidation
     started = time.time()
     folder_check = next((c for c in export["cameras"] if c.startswith("ottica")), export["cameras"][0])
     pipeline = TmivEncodingPipeline(TmivExportStep(recording, settings, tools).folder, tools, threads=os.cpu_count() or 8)
@@ -112,6 +147,8 @@ def main() -> None:
     check = f"{result.check_psnr_db:.1f} dB" if result.check_psnr_db is not None else "no render"
     print(f"encode: {result.mode}, {result.chunks} chunk(s), {result.workers} encoder(s) at once, "
           f"{result.bitstream_bytes / 1e6:.1f} MB = {result.kbps:.0f} kbps, check {result.check_view}: {check}")
+    for warning in result.warnings:
+        print(f"  warning: {warning[:140]}")
     print(f"  bitstream: {result.bitstream}")
 
     if not args.skip_validation:
@@ -121,10 +158,7 @@ def main() -> None:
         for row in report["results"]:
             print(f"  {row['camera']:18s} rebuilt from the others: {row['psnr_db']:5.1f} dB, SSIM {row['ssim']:.2f}")
         print(f"  images: {pipeline.folder.path / 'validation'}")
-
-    frames = export["frames"]
-    print("time: " + ", ".join(f"{k} {v:.0f} s" for k, v in totals.items())
-          + f"  (encode {totals['encode'] / frames:.2f} s per frame)")
+    print(f"  encode {totals['encode'] / export['frames']:.2f} s per frame")
 
 
 if __name__ == "__main__":

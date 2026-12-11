@@ -70,7 +70,8 @@ def pipeline(tmp_path, monkeypatch):
         return fake("encoder", [folder_.bitstream_path(ENCODE, frames, "RP0"), *data],
                     ["--json", str(info), json.dumps(state["atlases"])])
 
-    def fake_vvenc(tools_, folder_, encode, mux, vsb, qp, rate, frames, fps, threads, preset=None):
+    def fake_vvenc(tools_, folder_, encode, mux, vsb, qp, rate, frames, fps, threads, preset=None, recon=True):
+        state.setdefault("recon", set()).add(recon)
         state.setdefault("qps", []).append(qp)
         return fake("vvenc", [video_bitstream_path(folder_, mux, frames, rate, vsb)], ["-b", "x"])
 
@@ -143,3 +144,4 @@ def test_fast_mode_chunks_join_and_checks_the_first_chunk(pipeline):
     assert result.bitstream.parts[-4:] == ("A23", "T01", "RP1", "TMIV_A23_T01_RP1.bit")
     assert not list((folder.path / "chunks").rglob("*RP0_tex*.yuv"))         # raw atlases deleted
     assert state["render"].parent.parts[-4] == "c000"                        # check on the first chunk
+    assert state["recon"] == {False}                                         # no rec.yuv

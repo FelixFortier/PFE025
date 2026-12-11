@@ -15,6 +15,7 @@ from tmiv.tmiv_tools import TmivToolPaths
 V3C_GVD, V3C_AVD, V3C_OVD, V3C_PVD = 3, 4, 2, 5
 ATTR_TEXTURE, ATTR_TRANSPARENCY = 0, 2
 VVENC_PRESET = "randomaccess_medium.cfg"
+VVENC_TICKS = 90000
 
 
 def component_of(vsb_info: dict) -> str:
@@ -68,8 +69,9 @@ def video_bitstream_path(folder: TmivExportFolder, mux_config: dict, frame_count
 
 def vvenc_command(tools: TmivToolPaths, folder: TmivExportFolder, encode_config: dict, mux_config: dict,
                   vsb_info: dict, qp: int, rate_id: str, frame_count: int, fps: int, threads: int,
-                  preset: str = VVENC_PRESET) -> list[str]:
-    """preset: randomaccess_medium.cfg (CTC, reference mode) or randomaccess_faster.cfg (fast mode:
+                  preset: str = VVENC_PRESET, recon: bool = True) -> list[str]:
+    """recon=False: no reconstruction file (TMIV's VVenC presets write a debug `rec.yuv` into the
+    working folder; with several VVenC at once they overwrite each other's). preset: randomaccess_medium.cfg (CTC, reference mode) or randomaccess_faster.cfg (fast mode:
     7× faster, −0.4 dB, +5 % bits on our atlases)."""
     width, height = vsb_info["frame_size"]
     bits = vsb_info["bit_depth"]
@@ -80,6 +82,12 @@ def vvenc_command(tools: TmivToolPaths, folder: TmivExportFolder, encode_config:
                "--SEIDecodedPictureHash", "1", "--POC0IDR", "1",
                "--ReWriteParamSets", str(int(encode_config["rewriteParameterSets"])),
                "--InputBitDepth", str(bits), "--OutputBitDepth", str(bits)]
+    if not recon:
+        command += ["-o", ""]
+    if VVENC_TICKS % int(fps):
+        # VVenC's clock runs at 90 000 ticks/s and refuses a frame rate that does not divide it
+        # (e.g. a 21 fps clip): use the nearest multiple of the frame rate instead.
+        command += ["--TicksPerSecond", str(int(fps) * round(VVENC_TICKS / int(fps)))]
     intra_period = encode_config["intraPeriod"]
     if intra_period != _cfg_value(tools.config_folder / "vvenc" / preset, "IntraPeriod"):
         command += ["--IntraPeriod", str(intra_period), "--GOPSize", str(intra_period)]

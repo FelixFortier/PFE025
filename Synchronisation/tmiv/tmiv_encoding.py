@@ -143,6 +143,7 @@ class TmivEncodingPipeline:
         self._runners: list = []
         self._lock = threading.Lock()
         self._cancelled = False
+        self.check_warnings: list[str] = []
 
     def cancel(self) -> None:
         self._cancelled = True
@@ -213,7 +214,7 @@ class TmivEncodingPipeline:
         for n, vsb in enumerate(atlases):
             component = component_of(vsb)
             command = vvenc_command(self.tools, self.folder, self.encode_config, self.mux_config, vsb,
-                                    qps[component][rate_id], rate_id, frames, fps, self.threads)
+                                    qps[component][rate_id], rate_id, frames, fps, self.threads, recon=False)
             progress(10 + int(70 * n / len(atlases)),
                      f"VVenC {component} atlas c{vsb['vuh_atlas_id']:02} ({n + 1}/{len(atlases)})")
             self._run(f"vvencFFapp {component} c{vsb['vuh_atlas_id']:02}", command,
@@ -240,6 +241,7 @@ class TmivEncodingPipeline:
             seconds["decoder"] = round(time.time() - started, 1)
             result.check_view = check_view
             result.check_psnr_db = self._check_psnr(frames, rate_id, check_view)
+            result.warnings += self.check_warnings
         progress(100, f"{rate_id}: {size / 1e6:.1f} MB, {result.kbps:.0f} kbps")
         return result
 
@@ -283,6 +285,7 @@ class TmivEncodingPipeline:
             seconds["decoder"] = round(time.time() - started, 1)
             result.check_view = check_view
             result.check_psnr_db = self._check_psnr(count, rate_id, check_view, first)
+            result.warnings += self.check_warnings
         progress(100, f"{rate_id}: {size / 1e6:.1f} MB, {result.kbps:.0f} kbps, {seconds['chunks']:.0f} s")
         return result
 
@@ -299,7 +302,8 @@ class TmivEncodingPipeline:
         qps = read_qp_file(self.folder.qp_path())
         fps = int(self.export["fps"])
         commands = [vvenc_command(self.tools, chunk, self.encode_config, self.mux_config, v,
-                                  qps[component_of(v)][rate_id], rate_id, count, fps, VVENC_THREADS, preset=FAST_PRESET)
+                                  qps[component_of(v)][rate_id], rate_id, count, fps, VVENC_THREADS, preset=FAST_PRESET,
+                                  recon=False)
                     for v in atlases]
         with ThreadPoolExecutor(max_workers=len(commands)) as pool:
             jobs = [pool.submit(self._run, f"vvencFFapp chunk {index} {c}", cmd,
@@ -331,6 +335,11 @@ class TmivEncodingPipeline:
         else:
             luma = np.fromfile(str(render), np.uint8, count=width * height).astype(np.float64)
         source = np.fromfile(str(self.folder.texture_path(view, width, height)), np.uint8,
-                             count=width * height).astype(np.float64)
-        error = np.mean((luma - source) ** 2)
+                             count=width * height * 3 // 2).astype(np.float64)
+        error = np.mean((luma - source[:width * height]) ** 2)
+        if not render.stem.endswith("10le"):                 # colour planes: catches a wrong chroma range
+            chroma = np.fromfile(str(render), np.uint8, count=width * height * 3 // 2)[width * height:].astype(np.float64)
+            shift = abs(chroma.mean() - source[width * height:].mean())
+            if shift > 10:
+                self.check_warnings.append(f"decoded colour is off: mean U/V differs by {shift:.0f} levels from the source")
         return float(10 * np.log10(255 ** 2 / max(error, 1e-9)))
