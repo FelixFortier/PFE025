@@ -78,6 +78,25 @@ class SnapshotLogRow:
     repeated_same_frame: dict[CameraId, bool]
 
 
+def recorded_pixel_differences(info, settings) -> dict[str, tuple]:
+    """Settings that change the RECORDED pixels (resolution, flip, stereo eye, NDI bandwidth):
+    {name: (as recorded, as configured now)} for those that differ. The other settings in the
+    fingerprint (lens profile, static mask, clock box, latitude range) act only when frames are
+    prepared, so for a raw recording the current ones are simply used."""
+    recorded = {"resolution": tuple(info.resolution), "flip": info.flip, "stereo_eye": info.stereo_eye,
+                "ndi_bandwidth": info.ndi_bandwidth}
+    configured = {"resolution": tuple(settings.resolution) if settings.resolution else tuple(info.resolution),
+                  "flip": settings.flip, "stereo_eye": settings.stereo_eye, "ndi_bandwidth": settings.ndi_bandwidth}
+    return {name: (recorded[name], configured[name]) for name in recorded if recorded[name] != configured[name]}
+
+
+# OLD-RECORDING COMPAT (record_20261210_172123): remove after the lab check (docs/test_plan_phase3_4.md §5).
+# That recording was made before the Instas got flip: true, so its frames are upside down.
+def frame_as_configured(frame: np.ndarray, recorded_flip: bool, configured_flip: bool) -> np.ndarray:
+    """A recorded frame turned the way the current config stores frames (180° when the flips differ)."""
+    return np.ascontiguousarray(frame[::-1, ::-1]) if recorded_flip != configured_flip else frame
+
+
 @dataclass
 class RecordingIssue:
     camera_id: CameraId | None
@@ -97,6 +116,11 @@ class RecordingFolder:
         info = self.manifest.cameras[camera_id]
         width, height = info.resolution
         return RawI420Video(self.path / info.video_file, width, height)
+
+    def read_bgr_as_configured(self, camera_id: CameraId, index: int, settings) -> np.ndarray:
+        """Frame `index` turned the way the current settings store frames (blocks 4–5 read frames here)."""
+        frame = self.open_video(camera_id).read_bgr(index)
+        return frame_as_configured(frame, self.manifest.cameras[camera_id].flip, settings.flip)
 
     def read_camera_log(self, camera_id: CameraId) -> list[CameraLogRow]:
         info = self.manifest.cameras[camera_id]
@@ -154,10 +178,22 @@ class RecordingFolder:
             if current is None:
                 issues.append(RecordingIssue(camera_id, "camera not in the current config", False))
                 continue
-            if current.preparation_fingerprint() != info.preparation_fingerprint:
+            differences = recorded_pixel_differences(info, current)
+            pixels_differ = bool(differences)
+            if "flip" in differences:
+                recorded, configured = differences.pop("flip")
                 issues.append(RecordingIssue(
-                    camera_id, "camera settings changed since the recording (flip, eye, masks, resolution…): "
-                    "results may be wrong", False))
+                    camera_id, f"recorded with flip {recorded}, the config now says {configured}: its frames are "
+                    "turned 180° when read (old recording)", False))
+            if differences:
+                issues.append(RecordingIssue(
+                    camera_id, "camera settings changed since the recording: " + ", ".join(
+                        f"{name} recorded {recorded}, now {configured}" for name, (recorded, configured)
+                        in differences.items()) + ": results may be wrong", False))
+            if not pixels_differ and current.preparation_fingerprint() != info.preparation_fingerprint:
+                issues.append(RecordingIssue(
+                    camera_id, "preparation settings changed since the recording (lens profile, masks, clock box, "
+                    "latitude range): the current ones are used (fine: the recording holds raw frames)", False))
 
         rows = self.read_snapshot_log()
         aligner_off = sum(1 for row in rows if not row.aligner_enabled)

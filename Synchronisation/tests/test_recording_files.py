@@ -141,7 +141,7 @@ def test_find_issues_reports_changed_settings_and_damaged_file(tmp_path: Path):
 
     flipped = dict(CONFIG, cameras=[dict(CONFIG["cameras"][0], flip=True), CONFIG["cameras"][1]])
     issues = RecordingFolder(tmp_path).find_issues(load_camera_settings(flipped))
-    assert any(i.camera_id == "ottica" and "settings changed" in i.message for i in issues)
+    assert any(i.camera_id == "ottica" and "flip False, the config now says True" in i.message for i in issues)
     assert any(i.camera_id == "insta" and "extra bytes" in i.message and i.excludes_camera for i in issues)
 
 

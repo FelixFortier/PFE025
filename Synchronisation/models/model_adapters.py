@@ -86,10 +86,16 @@ class ModelAdapter:
         if leftovers:
             raise ValueError(f"{input_folder} already holds other PNGs ({leftovers[:3]}…): use an empty folder")
         for image, name in zip(images, names):
-            ok, encoded = cv2.imencode(".png", image.image_bgr)
-            if not ok:
-                raise ValueError(f"could not encode {name}")
-            encoded.tofile(str(input_folder / f"{name}.png"))
+            self.write_input(image, name, input_folder)
+
+    @staticmethod
+    def write_input(image: PreparedImage, name: str, input_folder: Path) -> None:
+        """One PNG, `<name>.png` (long clips: written one by one, so the frames are never all in memory;
+        the caller keeps the folder free of other PNGs)."""
+        ok, encoded = cv2.imencode(".png", image.image_bgr)
+        if not ok:
+            raise ValueError(f"could not encode {name}")
+        encoded.tofile(str(Path(input_folder) / f"{name}.png"))
 
     def build_command(self, input_folder: Path, output_folder: Path) -> list[str]:
         raise NotImplementedError
@@ -267,6 +273,12 @@ def run_model(adapter: ModelAdapter, runner: ExternalToolRunner, images: list[Pr
               on_output_line: Callable[[str], None] | None = None):
     """write_inputs → run → read_outputs. Raises ModelRunCancelled / ModelRunError."""
     adapter.write_inputs(images, names, input_folder)
+    return run_model_on_folder(adapter, runner, names, input_folder, output_folder, on_output_line)
+
+
+def run_model_on_folder(adapter: ModelAdapter, runner: ExternalToolRunner, names: list[str], input_folder: Path,
+                        output_folder: Path, on_output_line: Callable[[str], None] | None = None):
+    """run → read_outputs, on an input folder already holding `<name>.png` for every name."""
     Path(output_folder).mkdir(parents=True, exist_ok=True)
     last_lines: list[str] = []
     warnings: list[str] = []

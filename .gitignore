@@ -9,3 +9,4 @@ reference_project/
 *.log
 .vscode/
 .python-version
+Synchronisation/tests/real_data/real_data_paths.json
