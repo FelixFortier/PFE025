@@ -3,11 +3,11 @@ pose_calibration_window.py – the pose calibration window (blocks 1–3), opene
 
     session bar   New session / Open session…
     steps (left)  Capture → Estimate → Alignment, with their state (WorkflowController, from files)
-    pages         CapturePage, EstimatePage, AlignmentPage (tabs: reference points, Ottica points,
-                  align + overlay, measurements, floor + origin, write rig.json)
+    pages         CapturePage, EstimatePage, AlignmentPage (tabs: points clicked in every camera,
+                  tape measurements, solve (bundle adjustment), floor + origin, write rig.json)
     bottom        progress, Cancel, the running step's output lines
 
-Long jobs (capture, the models, ICP, floor search, writing the rig) run through the
+Long jobs (capture, the models, the solve, writing the rig) run through the
 WorkflowController in a background thread; the pages are disabled meanwhile. Everything else
 is quick and runs directly. All logic lives in the step classes; this file only draws and wires.
 """
@@ -26,7 +26,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFile
 
 from intrinsics.intrinsics_profile import load_lens_profile
 from models.model_adapters import PanoVGGTAdapter, VGGTAdapter
-from pose_calibration.alignment_step import RigAlignmentStep, TapeMeasurement
+from pose_calibration.alignment_step import PointClick, RigAlignmentStep, TapeMeasurement, duplicate_tapes
 from pose_calibration.capture_step import CAPTURE_CHECKLIST, DEFAULT_COUNTDOWN_S, CameraCaptureStep
 from pose_calibration.estimation_step import OTTICA_GROUP, PANORAMA_GROUP, PoseDepthEstimationStep
 from pose_calibration.image_point_picker import ImagePointPickerWidget, bgr_to_qimage
@@ -40,10 +40,12 @@ STATE_MARK = {StepState.LOCKED: "🔒", StepState.AVAILABLE: "○", StepState.RU
               StepState.STALE: "⚠"}
 STEP_TITLES = {"capture": "1  Capture", "estimate": "2  Estimate", "alignment": "3  Alignment → rig.json"}
 GOOD_POINTS_ADVICE = (
-    "Good points: tape crosses, printed markers, room corners, wall/floor/ceiling junctions, the corners of fixed "
-    "furniture. Avoid the edges of objects that stick out (the depth jumps there). Spread them in width, height "
-    "and depth: 6–12 points. Pick them in a fixed order; switch cameras whenever a point is better seen elsewhere.")
-OTTICA_COLOUR, DONE_COLOUR = QColor(80, 200, 255), QColor(120, 220, 120)
+    "Click each point in EVERY camera that sees it (2+ Instas, and the Otticas). Select a point in the list, "
+    "click it, change camera, click it again. 'P3?' shows where it should be. Good points: sharp corners you can "
+    "find exactly in every view (tape crosses, markers, furniture corners), zoomed in to ~1 px. Aim for ~20, "
+    "6+ per Ottica, spread over every wall, the floor and different heights: points on one wall give a wrong "
+    "rig that still fits well.")
+DONE_COLOUR, SELECTED_COLOUR, GUIDE_COLOUR = QColor(120, 220, 120), QColor(255, 215, 0), QColor(255, 140, 60)
 
 
 def _pixmap(image_bgr: np.ndarray, width: int) -> QPixmap:
@@ -232,12 +234,14 @@ class EstimatePage(QWidget):
         self.window.refresh_all()
 
 
-class PickingTab(QWidget):
-    """One picking (reference or Ottica): camera choice, the image, the list of picks."""
+class PointsTab(QWidget):
+    """2.6 picking: each point (P1, P2…) clicked in EVERY camera that sees it. Once a point has two
+    clicks, where it should be in the other cameras is drawn as 'P3?' (a guide, not a click)."""
 
-    def __init__(self, page: "AlignmentPage", group_name: str):
+    def __init__(self, page: "AlignmentPage"):
         super().__init__()
-        self.page, self.group_name = page, group_name
+        self.page = page
+        self.guides: dict[tuple[str, str], tuple[float, float]] = {}
         layout = QHBoxLayout(self)
         left = QVBoxLayout()
         self.camera_combo = QComboBox()
@@ -246,18 +250,18 @@ class PickingTab(QWidget):
         left.addWidget(self.picker, 1)
         layout.addLayout(left, 3)
         right = QVBoxLayout()
-        advice = QLabel(GOOD_POINTS_ADVICE if group_name == PANORAMA_GROUP else
-                        "Click the SAME points, in the SAME order, in the Ottica images. The point to place next is "
-                        "selected in the list below (select another one to place or move it).")
+        advice = QLabel(GOOD_POINTS_ADVICE)
         advice.setWordWrap(True)
         right.addWidget(advice)
-        self.pick_list = QListWidget()
-        if group_name == OTTICA_GROUP:
-            self.pick_list.setIconSize(QSize(120, 120))
-        right.addWidget(self.pick_list, 1)
+        self.point_list = QListWidget()
+        self.point_list.setIconSize(QSize(90, 90))
+        right.addWidget(self.point_list, 1)
         buttons = QHBoxLayout()
-        self.delete_button = QPushButton("Delete selected")
-        buttons.addWidget(self.delete_button)
+        self.new_button = QPushButton("New point")
+        self.unclick_button = QPushButton("Remove click here")
+        self.delete_button = QPushButton("Delete point")
+        for button in (self.new_button, self.unclick_button, self.delete_button):
+            buttons.addWidget(button)
         right.addLayout(buttons)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -265,10 +269,26 @@ class PickingTab(QWidget):
         layout.addLayout(right, 1)
         self.camera_combo.currentIndexChanged.connect(self.show_camera)
         self.picker.clicked.connect(self.on_click)
-        self.delete_button.clicked.connect(self.delete_selected)
+        self.point_list.currentRowChanged.connect(lambda _row: self.update_markers())
+        self.point_list.itemChanged.connect(self.floor_ticked)
+        self.new_button.clicked.connect(self.new_point)
+        self.unclick_button.clicked.connect(self.remove_click_here)
+        self.delete_button.clicked.connect(self.delete_point)
 
-    def picks(self):
-        return self.page.reference_picks if self.group_name == PANORAMA_GROUP else self.page.ottica_picks
+    # ── state ──
+    def labels(self) -> list[str]:
+        seen = []
+        for click in self.page.clicks:
+            if click.point_label not in seen:
+                seen.append(click.point_label)
+        return seen + [label for label in self.page.empty_points if label not in seen]
+
+    def current_label(self) -> str | None:
+        item = self.point_list.currentItem()
+        return item.data(Qt.UserRole) if item is not None else None
+
+    def current_camera(self) -> str | None:
+        return self.camera_combo.currentText() or None
 
     def fill_cameras(self, camera_ids: list[str]) -> None:
         self.camera_combo.blockSignals(True)
@@ -277,9 +297,7 @@ class PickingTab(QWidget):
         self.camera_combo.blockSignals(False)
         self.show_camera()
 
-    def current_camera(self) -> str | None:
-        return self.camera_combo.currentText() or None
-
+    # ── drawing ──
     def show_camera(self) -> None:
         camera_id = self.current_camera()
         if camera_id is None:
@@ -290,75 +308,104 @@ class PickingTab(QWidget):
         self.update_markers()
 
     def update_markers(self) -> None:
-        camera_id = self.current_camera()
+        camera_id, selected = self.current_camera(), self.current_label()
+        if camera_id is None or self.page.frames is None:
+            return
         markers = []
-        for pick in self.picks():
-            if pick.camera_id == camera_id:
-                u, v = self.page.frames.to_display(camera_id, pick.pixel_full_res)
-                markers.append((pick.point_label, u, v, OTTICA_COLOUR if self.group_name == OTTICA_GROUP else DONE_COLOUR))
+        for click in self.page.clicks:
+            if click.camera_id == camera_id:
+                u, v = self.page.frames.to_display(camera_id, click.pixel_full_res)
+                markers.append((click.point_label, u, v, SELECTED_COLOUR if click.point_label == selected else DONE_COLOUR))
+        for (label, guide_camera), pixel in self.guides.items():
+            if guide_camera == camera_id:
+                u, v = self.page.frames.to_display(camera_id, pixel)
+                markers.append((f"{label}?", u, v, SELECTED_COLOUR if label == selected else GUIDE_COLOUR))
         self.picker.set_markers(markers)
 
     def refresh_list(self) -> None:
-        self.pick_list.clear()
-        if self.group_name == PANORAMA_GROUP:
-            for pick in self.page.reference_picks:
-                self.pick_list.addItem(f"{pick.point_label}   {pick.camera_id}   "
-                                       f"({pick.pixel_full_res[0]:.0f}, {pick.pixel_full_res[1]:.0f})")
-            usable, warnings = self.page.alignment.check_picks(self.page.reference_picks)
-            self.status.setText(("✓ usable" if usable else "✗ not usable yet") +
-                                ("" if not warnings else "<br>⚠ " + "<br>⚠ ".join(warnings)))
-        else:
-            placed = {p.point_label: p for p in self.page.ottica_picks}
-            next_row = None
-            for row, reference in enumerate(self.page.reference_picks):
-                done = placed.get(reference.point_label)
-                item = QListWidgetItem(QIcon(self.page.reminder(reference)),
-                                       f"{reference.point_label}  " + (f"✓ {done.camera_id}" if done else "to place"))
-                item.setData(Qt.UserRole, reference.point_label)
-                self.pick_list.addItem(item)
-                if done is None and next_row is None:
-                    next_row = row
-            if next_row is not None:
-                self.pick_list.setCurrentRow(next_row)
-            self.status.setText(f"{len(placed)} of {len(self.page.reference_picks)} points placed")
+        selected = self.current_label()
+        self.point_list.blockSignals(True)
+        self.point_list.clear()
+        by_label = RigAlignmentStep.clicks_by_label(self.page.clicks)
+        for label in self.labels():
+            seen = by_label.get(label, {})
+            first = next((c for c in self.page.clicks if c.point_label == label), None)
+            item = QListWidgetItem(f"{label}   {len(seen)} camera(s): {', '.join(sorted(seen)) or '-'}")
+            if first is not None:
+                item.setIcon(QIcon(self.page.reminder(first)))
+            item.setData(Qt.UserRole, label)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if label in self.page.floor_labels else Qt.Unchecked)
+            item.setToolTip("ticked = this point lies on the floor (used to level the rig)")
+            self.point_list.addItem(item)
+            if label == selected:
+                self.point_list.setCurrentItem(item)
+        self.point_list.blockSignals(False)
+        per_camera = {c: sum(1 for k in self.page.clicks if k.camera_id == c) for c in self.page.camera_ids}
+        few = [c for c, n in per_camera.items() if n < 6]
+        self.status.setText(f"{len(self.labels())} points, {len(self.page.clicks)} clicks; per camera: "
+                            + ", ".join(f"{c} {n}" for c, n in per_camera.items())
+                            + (f"<br>⚠ fewer than 6 points in: {', '.join(few)}" if few else "")
+                            + "<br>Tick the points that lie on the floor (3+, spread out).")
         self.update_markers()
+
+    # ── actions ──
+    def new_point(self) -> None:
+        # never reuse a number a tape still names: the tape would silently point at the new spot
+        named = self.labels() + [n for m in self.page.table_measurements() if m.kind == "points" for n in (m.first, m.second)]
+        numbers = [int(label[1:]) for label in named if label[1:].isdigit()]
+        label = f"P{max(numbers, default=0) + 1}"
+        self.page.empty_points.append(label)
+        self.refresh_list()
+        self.select(label)
+
+    def select(self, label: str) -> None:
+        for row in range(self.point_list.count()):
+            if self.point_list.item(row).data(Qt.UserRole) == label:
+                self.point_list.setCurrentRow(row)
+                return
 
     def on_click(self, u: float, v: float) -> None:
         camera_id = self.current_camera()
+        prepared = self.page.frames.get(camera_id)
+        column, row = int(np.floor(u)), int(np.floor(v))
+        height, width = prepared.valid_mask.shape
+        if not (0 <= column < width and 0 <= row < height):
+            self.picker.set_message("✗ refused: outside the image")
+            return
+        if not prepared.valid_mask[row, column]:
+            self.picker.set_message("✗ refused: masked pixel (clock, black band, base…)")
+            return
+        if self.current_label() is None:
+            self.new_point()
+        label = self.current_label()
         source = self.page.frames.to_source(camera_id, u, v)
-        if self.group_name == PANORAMA_GROUP:
-            numbers = [int(p.point_label[1:]) for p in self.page.reference_picks if p.point_label[1:].isdigit()]
-            label = f"P{max(numbers, default=0) + 1}"
-        else:
-            item = self.pick_list.currentItem()
-            if item is None:
-                self.picker.set_message("Pick the reference points first.")
-                return
-            label = item.data(Qt.UserRole)
-        pick = self.page.alignment.point_from_click(label, camera_id, source)
-        if isinstance(pick, str):
-            self.picker.set_message(f"✗ refused: {pick}")
-            return
-        self.picker.set_message(f"✓ {label} placed")
-        picks = self.picks()
-        picks[:] = [p for p in picks if p.point_label != label] + [pick]
-        if self.group_name == OTTICA_GROUP:
-            order = [p.point_label for p in self.page.reference_picks]
-            picks.sort(key=lambda p: order.index(p.point_label) if p.point_label in order else len(order))
-        self.page.picks_changed()
+        self.page.clicks[:] = [c for c in self.page.clicks if not (c.point_label == label and c.camera_id == camera_id)]
+        self.page.clicks.append(PointClick(label, camera_id, source))
+        if label in self.page.empty_points:
+            self.page.empty_points.remove(label)
+        self.picker.set_message(f"✓ {label} in {camera_id}: now click it in the other cameras that see it")
+        self.page.clicks_changed()
 
-    def delete_selected(self) -> None:
-        row = self.pick_list.currentRow()
-        if row < 0:
+    def remove_click_here(self) -> None:
+        label, camera_id = self.current_label(), self.current_camera()
+        self.page.clicks[:] = [c for c in self.page.clicks if not (c.point_label == label and c.camera_id == camera_id)]
+        self.page.clicks_changed()
+
+    def delete_point(self) -> None:
+        label = self.current_label()
+        if label is None:
             return
-        if self.group_name == PANORAMA_GROUP:
-            label = self.page.reference_picks[row].point_label
-            del self.page.reference_picks[row]
-            self.page.ottica_picks[:] = [p for p in self.page.ottica_picks if p.point_label != label]
-        else:
-            label = self.pick_list.item(row).data(Qt.UserRole)
-            self.page.ottica_picks[:] = [p for p in self.page.ottica_picks if p.point_label != label]
-        self.page.picks_changed()
+        self.page.clicks[:] = [c for c in self.page.clicks if c.point_label != label]
+        self.page.empty_points[:] = [p for p in self.page.empty_points if p != label]
+        self.page.floor_labels[:] = [p for p in self.page.floor_labels if p != label]
+        self.page.clicks_changed()
+
+    def floor_ticked(self, item: QListWidgetItem) -> None:
+        label = item.data(Qt.UserRole)
+        on_floor = item.checkState() == Qt.Checked
+        self.page.floor_labels[:] = [p for p in self.page.floor_labels if p != label] + ([label] if on_floor else [])
+        self.page.clicks_changed(guides=False)
 
 
 class AlignmentPage(QWidget):
@@ -367,55 +414,31 @@ class AlignmentPage(QWidget):
         self.window = window
         self.alignment: RigAlignmentStep | None = None
         self.frames: PreparedFrames | None = None
-        self.reference_picks, self.ottica_picks = [], []
-        self.floor_candidates, self.floor_clicks = [], []
+        self.clicks: list[PointClick] = []
+        self.empty_points: list[str] = []          # created with "New point", no click yet
+        self.floor_labels: list[str] = []
+        self.camera_ids: list[str] = []
+        self.solved_clicks: list[PointClick] | None = None
         layout = QVBoxLayout(self)
         self.info = QLabel()
         layout.addWidget(self.info)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
-        self.reference_tab = PickingTab(self, PANORAMA_GROUP)
-        self.ottica_tab = PickingTab(self, OTTICA_GROUP)
-        self.tabs.addTab(self.reference_tab, "1  Reference points")
-        self.tabs.addTab(self.ottica_tab, "2  Ottica points")
-        self.tabs.addTab(self._build_align_tab(), "3  Align + overlay")
-        self.tabs.addTab(self._build_measurements_tab(), "4  Tape measurements")
-        self.tabs.addTab(self._build_floor_tab(), "5  Floor + origin")
-        self.tabs.addTab(self._build_write_tab(), "6  Write rig.json")
+        self.points_tab = PointsTab(self)
+        self.tabs.addTab(self.points_tab, "1  Points")
+        self.tabs.addTab(self._build_measurements_tab(), "2  Tape measurements")
+        self.tabs.addTab(self._build_solve_tab(), "3  Solve")
+        self.tabs.addTab(self._build_floor_tab(), "4  Floor + origin")
+        self.tabs.addTab(self._build_write_tab(), "5  Write rig.json")
 
     # ── building ──
-    def _build_align_tab(self) -> QWidget:
-        tab = QWidget()
-        layout = QHBoxLayout(tab)
-        left = QVBoxLayout()
-        self.align_button = QPushButton("Align the Ottica group to the reference")
-        self.icp_button = QPushButton("Refine with ICP (kept only if the picks fit better)")
-        left.addWidget(self.align_button)
-        left.addWidget(self.icp_button)
-        self.align_result = QPlainTextEdit()
-        self.align_result.setReadOnly(True)
-        left.addWidget(self.align_result, 1)
-        layout.addLayout(left, 1)
-        right = QVBoxLayout()
-        self.overlay_combo = QComboBox()
-        right.addWidget(QLabel("Reference cloud drawn into the Ottica image: it should line up with the room"))
-        right.addWidget(self.overlay_combo)
-        self.overlay_label = QLabel()
-        self.overlay_label.setAlignment(Qt.AlignCenter)
-        self.overlay_label.setMinimumSize(520, 300)
-        right.addWidget(self.overlay_label, 1)
-        layout.addLayout(right, 2)
-        self.align_button.clicked.connect(self.align)
-        self.icp_button.clicked.connect(self.refine)
-        self.overlay_combo.currentIndexChanged.connect(self.show_overlay)
-        return tab
-
     def _build_measurements_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        note = QLabel("Distances measured with the tape. <b>points</b>: two picked reference points (P1, P4…); "
-                      "<b>cameras</b>: two camera ids, measured to the FRONT OF THE LENS. Role <b>fit</b> sets the "
-                      "scale (at least one); <b>check</b> only verifies it (include one with an Ottica camera).")
+        note = QLabel("Distances measured with the tape. <b>points</b>: two point labels (P1, P4…); <b>cameras</b>: "
+                      "two camera ids. Role <b>fit</b> gives the metres (at least one: best a long Insta–Insta "
+                      "distance); <b>check</b> is only compared afterwards (the honest test of the result: keep 2+, "
+                      "one with an Ottica).")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.measurement_table = QTableWidget(0, 5)
@@ -423,53 +446,46 @@ class AlignmentPage(QWidget):
         self.measurement_table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.measurement_table, 1)
         row = QHBoxLayout()
-        add, remove, apply = QPushButton("Add"), QPushButton("Remove selected"), QPushButton("Apply + save")
-        for button in (add, remove, apply):
+        add, remove, save = QPushButton("Add"), QPushButton("Remove selected"), QPushButton("Save")
+        for button in (add, remove, save):
             row.addWidget(button)
         layout.addLayout(row)
-        self.scale_result = QPlainTextEdit()
-        self.scale_result.setReadOnly(True)
-        self.scale_result.setMaximumHeight(160)
-        layout.addWidget(self.scale_result)
+        self.tape_status = QLabel()
+        self.tape_status.setWordWrap(True)
+        layout.addWidget(self.tape_status)
         add.clicked.connect(lambda: self.add_measurement_row(TapeMeasurement("points", "", "", 1.0, "fit")))
         remove.clicked.connect(lambda: self.measurement_table.removeRow(self.measurement_table.currentRow()))
-        apply.clicked.connect(self.apply_measurements)
+        save.clicked.connect(self.save_tapes)
+        return tab
+
+    def _build_solve_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        self.solve_button = QPushButton("▶  Solve: adjust every camera and point until the clicked rays meet")
+        layout.addWidget(self.solve_button)
+        self.solve_result = QPlainTextEdit()
+        self.solve_result.setReadOnly(True)
+        layout.addWidget(self.solve_result, 1)
+        self.reset_focal_button = QPushButton("Use the lens-profile focal lengths again (then solve)")
+        self.reset_focal_button.setEnabled(False)
+        layout.addWidget(self.reset_focal_button)
+        self.solve_button.clicked.connect(self.solve)
+        self.reset_focal_button.clicked.connect(self.reset_focal_lengths)
         return tab
 
     def _build_floor_tab(self) -> QWidget:
         tab = QWidget()
-        layout = QHBoxLayout(tab)
-        left = QVBoxLayout()
-        self.find_floor_button = QPushButton("Find floor planes")
-        left.addWidget(self.find_floor_button)
-        self.floor_list = QListWidget()
-        left.addWidget(self.floor_list, 1)
-        self.use_floor_button = QPushButton("Use the selected plane as the floor")
-        left.addWidget(self.use_floor_button)
-        left.addWidget(QLabel("…or click 3+ floor points in the image, then:"))
-        self.use_clicks_button = QPushButton("Use the clicked floor points")
-        self.clear_clicks_button = QPushButton("Clear clicked points")
-        left.addWidget(self.use_clicks_button)
-        left.addWidget(self.clear_clicks_button)
-        left.addWidget(QLabel("Origin camera (world x = its heading):"))
+        layout = QVBoxLayout(tab)
+        self.level_button = QPushButton("Level the rig with the points ticked 'on the floor' (tab 1)")
+        layout.addWidget(self.level_button)
+        layout.addWidget(QLabel("Origin camera (world x = its heading):"))
         self.origin_combo = QComboBox()
-        left.addWidget(self.origin_combo)
+        layout.addWidget(self.origin_combo)
         self.floor_status = QLabel()
         self.floor_status.setWordWrap(True)
-        left.addWidget(self.floor_status)
-        layout.addLayout(left, 1)
-        right = QVBoxLayout()
-        self.floor_camera_combo = QComboBox()
-        right.addWidget(self.floor_camera_combo)
-        self.floor_picker = ImagePointPickerWidget()
-        right.addWidget(self.floor_picker, 1)
-        layout.addLayout(right, 2)
-        self.find_floor_button.clicked.connect(self.find_floor)
-        self.use_floor_button.clicked.connect(self.use_selected_floor)
-        self.use_clicks_button.clicked.connect(self.use_floor_clicks)
-        self.clear_clicks_button.clicked.connect(self.clear_floor_clicks)
-        self.floor_camera_combo.currentIndexChanged.connect(self.show_floor_camera)
-        self.floor_picker.clicked.connect(self.floor_click)
+        layout.addWidget(self.floor_status)
+        layout.addStretch(1)
+        self.level_button.clicked.connect(self.level)
         self.origin_combo.currentIndexChanged.connect(self.choose_origin)
         return tab
 
@@ -497,91 +513,107 @@ class AlignmentPage(QWidget):
             return
         self.alignment = RigAlignmentStep(session, self.window.settings())
         self.frames = PreparedFrames(session, self.window.settings())
-        self.reference_picks, self.ottica_picks = self.alignment.load_picks()
-        self.floor_candidates, self.floor_clicks = [], []
-        reference_ids = self.alignment.reference.camera_ids
-        ottica_ids = self.alignment.ottica.camera_ids if self.alignment.ottica is not None else []
-        self.info.setText(f"Reference (panoramas): {', '.join(reference_ids)}    Ottica group: "
-                          f"{', '.join(ottica_ids) or 'none'}")
-        self.reference_tab.fill_cameras(reference_ids)
-        self.ottica_tab.fill_cameras(ottica_ids)
-        for index in (1, 2):
-            self.tabs.setTabEnabled(index, bool(ottica_ids))
-        self.overlay_combo.blockSignals(True)
-        self.overlay_combo.clear()
-        self.overlay_combo.addItems(ottica_ids)
-        self.overlay_combo.blockSignals(False)
-        self.floor_camera_combo.blockSignals(True)
-        self.floor_camera_combo.clear()
-        self.floor_camera_combo.addItems(reference_ids + ottica_ids)
-        self.floor_camera_combo.blockSignals(False)
-        self.show_floor_camera()
+        self.clicks, self.floor_labels = self.alignment.load_clicks()
+        self.empty_points, self.solved_clicks = [], None
+        self.camera_ids = self.alignment.all_camera_ids()
+        self.info.setText("Cameras: " + ", ".join(self.camera_ids))
+        self.points_tab.fill_cameras(self.camera_ids)
         self.origin_combo.blockSignals(True)
         self.origin_combo.clear()
-        plain = [c for c in reference_ids if self.window.settings()[c].projection == "equirect"]
+        plain = [c for c in self.alignment.reference.camera_ids if self.window.settings()[c].projection == "equirect"]
         self.origin_combo.addItems(plain)
         self.origin_combo.setCurrentText(self.alignment.origin_camera_id)
         self.origin_combo.blockSignals(False)
         self.measurement_table.setRowCount(0)
         for measurement in self.alignment.load_measurements():
             self.add_measurement_row(measurement)
-        self.picks_changed(save=False)
-        if self.ottica_picks and len(self.ottica_picks) == len(self.reference_picks) >= 3:
-            self.align()
+        self.solve_result.setPlainText("")
+        self.clicks_changed(save=False)
 
-    def reminder(self, pick) -> QPixmap:
-        """A 160×160 crop of the reference image around a pick, with its cross."""
-        prepared = self.frames.get(pick.camera_id)
-        u, v = self.frames.to_display(pick.camera_id, pick.pixel_full_res)
+    def reminder(self, click) -> QPixmap:
+        """A 160×160 crop around a click, with its cross."""
+        prepared = self.frames.get(click.camera_id)
+        u, v = self.frames.to_display(click.camera_id, click.pixel_full_res)
         image = cv2.copyMakeBorder(prepared.image_bgr, 80, 80, 80, 80, cv2.BORDER_CONSTANT)
         x, y = int(u) + 80, int(v) + 80
         crop = image[y - 80:y + 80, x - 80:x + 80].copy()
         cv2.drawMarker(crop, (80, 80), (0, 215, 255), cv2.MARKER_CROSS, 24, 2)
-        cv2.putText(crop, pick.point_label, (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 215, 255), 2)
-        return _pixmap(crop, 120)
+        cv2.putText(crop, click.point_label, (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 215, 255), 2)
+        return _pixmap(crop, 90)
 
-    def picks_changed(self, save: bool = True) -> None:
+    def clicks_changed(self, save: bool = True, guides: bool = True) -> None:
         if save:
-            self.alignment.save_picks(self.reference_picks, self.ottica_picks)
-        self.reference_tab.refresh_list()
-        self.ottica_tab.refresh_list()
+            self.alignment.save_clicks(self.clicks, self.floor_labels)
+        if guides:
+            try:
+                self.points_tab.guides = self.alignment.guides(self.clicks)
+            except (ValueError, np.linalg.LinAlgError):
+                self.points_tab.guides = {}
+        self.points_tab.refresh_list()
 
-    # ── align ──
-    def align(self) -> None:
+    # ── solve ──
+    def solve(self) -> None:
+        if not self.save_tapes():
+            self.solve_result.setPlainText("✗ " + self.tape_status.text().lstrip("✗ ") + " (tab 2)")
+            return
+        measurements = self.table_measurements()
+        clicks = list(self.clicks)
+
+        def job(progress):
+            return self.alignment.solve(clicks, measurements)
+
+        def done(result):
+            self.solved_clicks = clicks
+            self.show_solve(result)
+            self.clicks_changed(save=False)              # guides from the adjusted poses now
+            if result.focal_suggestions and self.ask_focal(result.focal_suggestions):
+                self.alignment.accept_focal_lengths({c: wanted for c, (_, wanted, _) in result.focal_suggestions.items()})
+                self.alignment.save_clicks(self.clicks, self.floor_labels)
+                self.solve()
         try:
-            result = self.alignment.align_ottica_group(self.reference_picks, self.ottica_picks)
-        except ValueError as error:
-            self.align_result.setPlainText(f"✗ {error}")
+            self.alignment.start_solution(clicks)
+        except (ValueError, np.linalg.LinAlgError) as error:
+            self.solve_result.setPlainText(f"✗ {error}")
             return
-        self.show_alignment(result)
+        self.window.run_job("alignment", job, done)
 
-    def show_alignment(self, result) -> None:
-        lines = [f"Sim3 scale {result.scale:.4f}" + ("   (refined with ICP)" if result.refined_with_icp else ""),
-                 "Pick residuals, % of the reference camera-to-point distance:"]
-        lines += [f"  {label}: {value:.2f} %" + ("   ← flagged" if label in result.flagged_labels else "")
-                  for label, value in result.residuals_by_label.items()]
-        lines += ["By Ottica camera:"] + [f"  {c}: {v:.2f} %" for c, v in result.residuals_by_camera.items()]
-        if result.icp_summary:
-            s = result.icp_summary
-            lines.append(f"ICP: cloud rms {s['rms_before']:.4f} → {s['rms_after']:.4f}, picks "
-                         f"{s['pick_residual_before_pct']:.2f} % → {s['pick_residual_after_pct']:.2f} %")
+    def ask_focal(self, suggestions: dict[str, tuple[float, float, float]]) -> bool:
+        lines = [f"{c}: {wanted:.0f} ± {sd:.0f} px instead of {used:.0f} px ({100 * (wanted / used - 1):+.0f} %)"
+                 for c, (used, wanted, sd) in suggestions.items()]
+        text = ("The clicks fit clearly better with other focal lengths:\n\n" + "\n".join(lines) +
+                "\n\nThe lens profile may be off (e.g. the checkerboard didn't cover the image edges). Use these "
+                "focal lengths and solve again? (The distortion stays from the profile; this can be undone.)")
+        return QMessageBox.question(self, "Focal length", text) == QMessageBox.Yes
+
+    def reset_focal_lengths(self) -> None:
+        self.alignment.reset_focal_lengths()
+        self.alignment.save_clicks(self.clicks, self.floor_labels)
+        self.solve()
+
+    def show_solve(self, result) -> None:
+        lines = ["Camera            mismatch (px, rms)   uncertainty (± cm, ± °)"]
+        for camera_id in self.camera_ids:
+            lines.append(f"  {camera_id:<16} {result.mismatch_by_camera[camera_id]:8.2f}"
+                         f"            ± {result.position_uncertainty_cm[camera_id]:.1f} cm, "
+                         f"± {result.rotation_uncertainty_deg[camera_id]:.2f}°")
+        lines.append(f"Estimated click precision: {result.noise_px:.2f} px (1 px assumed at least)")
+        for camera_id, scale in self.alignment.focal_scale.items():
+            lines.append(f"Focal length from the clicks in use: {camera_id} "
+                         f"{self.alignment.intrinsics_of(camera_id)['fx']:.0f} px (lens profile × {scale:.3f})")
+        self.reset_focal_button.setEnabled(bool(self.alignment.focal_scale))
+        lines.append("Tape measurements (rig vs tape):")
+        roles = {m.name: m.role for m in self.alignment.measurements}
+        for name, value in result.deviation_by_measurement.items():
+            line = f"  {name} ({roles.get(name, '?')}): {value:+.2f} %"
+            if name in result.tape_from_clicks:
+                line += f"   (the clicks + other tapes say {result.tape_from_clicks[name]:.2f} m)"
+            lines.append(line)
+        lines.append({True: "✓ check measurements pass", False: "✗ a check measurement is off by more than 3 %",
+                      None: "no check measurement"}[result.check_passed])
+        worst = sorted(result.mismatch_by_click.items(), key=lambda item: -item[1])[:5]
+        lines.append("Largest click mismatches: " + ", ".join(f"{l} in {c} {m:.1f} px" for (l, c), m in worst))
         lines += [f"⚠ {w}" for w in result.warnings]
-        self.align_result.setPlainText("\n".join(lines))
-        self.show_overlay()
-
-    def refine(self) -> None:
-        if self.alignment is None or self.alignment.alignment is None:
-            self.align_result.setPlainText("Align first.")
-            return
-        self.window.run_job("alignment", lambda progress: self.alignment.refine_with_icp(), self.show_alignment)
-
-    def show_overlay(self) -> None:
-        camera_id = self.overlay_combo.currentText()
-        if not camera_id or self.alignment is None or self.alignment.alignment is None:
-            self.overlay_label.clear()
-            return
-        image = self.alignment.reference_cloud_overlay(camera_id)
-        self.overlay_label.setPixmap(QPixmap.fromImage(bgr_to_qimage(image)))
+        self.solve_result.setPlainText("\n".join(lines))
 
     # ── measurements ──
     def add_measurement_row(self, measurement: TapeMeasurement) -> None:
@@ -604,6 +636,17 @@ class AlignmentPage(QWidget):
         role.setCurrentText(measurement.role)
         self.measurement_table.setCellWidget(row, 4, role)
 
+    def save_tapes(self) -> bool:
+        """Saves the table unless a pair is measured twice (either order); says why."""
+        measurements = self.table_measurements()
+        problems = duplicate_tapes(measurements)
+        if problems:
+            self.tape_status.setText("✗ not saved: " + "; ".join(problems) + " (keep one, remove the other)")
+            return False
+        self.alignment.save_measurements(measurements)
+        self.tape_status.setText(f"✓ saved {len(measurements)} tape measurement(s)")
+        return True
+
     def table_measurements(self) -> list[TapeMeasurement]:
         measurements = []
         for row in range(self.measurement_table.rowCount()):
@@ -614,79 +657,21 @@ class AlignmentPage(QWidget):
                                                 self.measurement_table.cellWidget(row, 4).currentText()))
         return measurements
 
-    def apply_measurements(self) -> None:
-        measurements = self.table_measurements()
-        self.alignment.save_measurements(measurements)
-        try:
-            result = self.alignment.apply_metric_scale(measurements)
-        except (ValueError, KeyError) as error:
-            self.scale_result.setPlainText(f"✗ {error}")
-            return
-        lines = [f"{result.metres_per_unit:.4f} m per reference unit (median ratio {result.median_ratio:.4f})"]
-        lines += [f"  {name}: {value:+.2f} %" for name, value in result.deviation_by_measurement.items()]
-        lines.append({True: "✓ check measurements pass", False: "✗ a check measurement is off by more than 3 %",
-                      None: "no check measurement"}[result.check_passed])
-        lines += [f"⚠ {w}" for w in result.warnings]
-        self.scale_result.setPlainText("\n".join(lines))
-
     # ── floor ──
-    def find_floor(self) -> None:
-        if self.alignment.scale is None:
-            self.floor_status.setText("Apply the tape measurements first (tab 4).")
+    def level(self) -> None:
+        if self.alignment.bundle is None:
+            self.floor_status.setText("Solve first (tab 3).")
             return
-        self.window.run_job("alignment", lambda progress: self.alignment.find_floor_candidates(), self.show_floor_candidates)
-
-    def show_floor_candidates(self, candidates) -> None:
-        self.floor_candidates = candidates
-        self.floor_list.clear()
-        up = self.alignment.up_hint()
-        k = self.alignment.scale.metres_per_unit
-        centres = self.alignment.reference.camera_to_world[:, :3, 3] * k
-        for candidate in candidates:
-            heights = ", ".join(f"{candidate.height_of(c):.2f}" for c in centres)
-            floor_like = candidate.normal @ up > 0.9 and candidate.below_cameras
-            self.floor_list.addItem(f"{'FLOOR? ' if floor_like else ''}tilt {np.degrees(np.arccos(np.clip(candidate.normal @ up, -1, 1))):.1f}°, "
-                                    f"{candidate.inlier_count} points, cameras {heights} m above it")
-        if candidates:
-            self.floor_list.setCurrentRow(0)
-
-    def use_selected_floor(self) -> None:
-        row = self.floor_list.currentRow()
-        if row < 0:
-            return
-        self._level(self.floor_candidates[row])
-
-    def _level(self, plane) -> None:
-        warnings = self.alignment.level_floor(plane)
-        self.floor_status.setText(f"✓ floor set ({plane.source})" + ("<br>⚠ " + "<br>⚠ ".join(warnings) if warnings else ""))
-
-    def show_floor_camera(self) -> None:
-        camera_id = self.floor_camera_combo.currentText()
-        if not camera_id or self.frames is None:
-            return
-        prepared = self.frames.get(camera_id)
-        self.floor_picker.set_image(prepared.image_bgr, prepared.valid_mask)
-        self.floor_picker.set_markers([(f"F{i + 1}", *self.frames.to_display(c, p))
-                                       for i, (c, p) in enumerate(self.floor_clicks) if c == camera_id])
-
-    def floor_click(self, u: float, v: float) -> None:
-        camera_id = self.floor_camera_combo.currentText()
-        self.floor_clicks.append((camera_id, self.frames.to_source(camera_id, u, v)))
-        self.show_floor_camera()
-
-    def use_floor_clicks(self) -> None:
-        if self.alignment.scale is None:
-            self.floor_status.setText("Apply the tape measurements first (tab 4).")
-            return
-        plane = self.alignment.level_from_floor_clicks(self.floor_clicks)
+        plane, notes = self.alignment.level_from_floor_points(self.floor_labels, self.clicks)
+        listing = "<br>".join(notes)
         if isinstance(plane, str):
-            self.floor_status.setText(f"✗ {plane}")
+            self.floor_status.setText(f"✗ {plane}<br>{listing}")
             return
-        self._level(plane)
-
-    def clear_floor_clicks(self) -> None:
-        self.floor_clicks = []
-        self.show_floor_camera()
+        warnings = self.alignment.level_floor(plane)
+        heights = ", ".join(f"{c} {plane.height_of(p[:3, 3]):.2f} m"
+                            for c, p in self.alignment.bundle.camera_to_world.items())
+        self.floor_status.setText(f"✓ floor set from {plane.inlier_count} point(s)<br>{listing}<br>Camera heights above it: {heights}"
+                                  + ("<br>⚠ " + "<br>⚠ ".join(warnings) if warnings else ""))
 
     def choose_origin(self) -> None:
         if self.alignment is not None and self.origin_combo.currentText():
@@ -694,6 +679,9 @@ class AlignmentPage(QWidget):
 
     # ── rig ──
     def write_rig(self) -> None:
+        if self.alignment.bundle is None or self.solved_clicks != self.clicks:
+            self.write_result.setPlainText("✗ solve first: the clicks changed since the last solve (tab 3)")
+            return
         self.window.run_job("alignment", lambda progress: self.alignment.write_rig(), self.rig_written)
 
     def rig_written(self, rig) -> None:

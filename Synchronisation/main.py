@@ -152,7 +152,8 @@ class MainRuntime:
                 # see process_camera_stream.py. Off or missing = in this process.
                 extra_settings = {}
                 stream_class = RtpCameraStream
-                if config.get_model_attribute(self.configs, model, "separate_process"):
+                model_settings = next((m for m in self.configs["models"] if m["name"] == model), {})
+                if model_settings.get("separate_process", False):
                     stream_class = ProcessCameraStream
                     extra_settings["expected_resolution"] = config.get_model_attribute(
                         self.configs, model, "resolution")

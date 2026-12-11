@@ -97,7 +97,7 @@
             "stereo_eye": null,
             "lat_top_deg": null,
             "lat_bottom_deg": null,
-            "lens_profile": null,
+            "lens_profile": "lens_profiles/ottica_4k_1.json",
             "static_mask": null
         },
         {
@@ -113,7 +113,7 @@
             "stereo_eye": null,
             "lat_top_deg": null,
             "lat_bottom_deg": null,
-            "lens_profile": null,
+            "lens_profile": "lens_profiles/ottica_4k_2.json",
             "static_mask": null
         },
         {

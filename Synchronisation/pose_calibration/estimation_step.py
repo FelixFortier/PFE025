@@ -20,6 +20,7 @@ Warnings never block (rule 4).
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from dataclasses import dataclass, field
@@ -173,9 +174,17 @@ class PoseDepthEstimationStep:
                 continue
             if not self.session.frame_path(camera_id).is_file():
                 warnings.append(f"{camera_id}: frame file missing: skipped")
-            if entry.get("preparation_fingerprint") != self.settings[camera_id].preparation_fingerprint():
-                warnings.append(f"{camera_id}: the camera's config (flip, eye, lens profile, masks…) changed since "
-                                f"the capture: consider capturing again")
+            settings = self.settings[camera_id]
+            if entry.get("preparation_fingerprint") != settings.preparation_fingerprint():
+                captured_profile = Path(entry["lens_profile"]) if entry.get("lens_profile") else None
+                if (entry.get("preparation_fingerprint")
+                        == dataclasses.replace(settings, lens_profile_path=captured_profile).preparation_fingerprint()):
+                    # the frames are stored raw: a new lens profile is applied now, no new capture needed
+                    warnings.append(f"{camera_id}: lens profile changed since the capture: the stored frame is "
+                                    f"undistorted with the current one (fine if the zoom/focus didn't change)")
+                else:
+                    warnings.append(f"{camera_id}: the camera's config (flip, eye, masks…) changed since the "
+                                    f"capture: consider capturing again")
         for group, adapter in self.adapters.items():
             check = check_model_environment(adapter.environment, adapter.required_files())
             warnings += check.messages

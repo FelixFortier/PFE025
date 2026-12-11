@@ -9,6 +9,14 @@ alignment_step.py – block 3: from the two estimated groups to rig.json (sectio
     find_floor_candidates / level_from_floor_clicks / level_floor / choose_origin_camera
     write_rig                rig.json + report.json + merged.ply + valid_masks/<camera_id>.png
 
+2.6 (decision 2026-12-11), the way the window now aligns: every point clicked in every camera
+that sees it (PointClick), then
+    start_solution / guides  Insta poses from PanoVGGT, points where their rays meet, Otticas by PnP
+    solve                    bundle adjustment of every camera and point (bundle_adjustment.py),
+                             metres from the 'fit' tapes; mismatch, uncertainty, tape checks
+    level_from_floor_points  the floor through 3+ solved points ticked "on the floor"
+    write_rig                uses the adjusted poses when `bundle` is set (the Sim3 path otherwise)
+
 Pure state + maths: no Qt (the window in 2.4 calls these). Warnings never block (rule 4);
 only missing prerequisites (no picks yet, no scale, no floor) raise.
 """
@@ -24,17 +32,23 @@ import numpy as np
 
 from intrinsics.intrinsics_profile import load_lens_profile
 from pose_calibration import alignment_maths as maths
+from pose_calibration import bundle_adjustment as ba
 from pose_calibration.estimation_step import OTTICA_GROUP, PANORAMA_GROUP, GroupEstimation
 from pose_calibration.session_folder import PoseCalibrationSessionFolder
 from shared.camera_rig import CameraRig, CameraRigEntry, DepthReference
 from shared.camera_settings import CameraSettings
+from shared.geometry import unproject_erp, unproject_perspective
 from shared.image_preparation import FULL_RESOLUTION, CameraImagePreparer, load_static_mask, read_colour_image
 
 MEASUREMENT_WARNING = 0.03          # a measurement off by more than 3 % is flagged
+FOCAL_SUGGESTION = 0.03             # clicks wanting an Ottica focal length off by more than this → ask
 FLOOR_RANSAC_THRESHOLD_M = 0.03
 ICP_DISTANCE_FRACTION = 0.05        # ICP pairs farther than 5 % of the reference median depth are ignored
 MERGED_CLOUD_STRIDE = 2             # every 2nd model pixel in merged.ply
 CLOUD_SAMPLE = 150_000              # points per cloud for ICP / floor search
+POSITION_UNCERTAINTY_WARNING_CM = 5.0
+ROTATION_UNCERTAINTY_WARNING_DEG = 0.5
+MIN_RAY_ANGLE_DEG = 2.0             # a point whose rays are nearly parallel has an unknown depth
 
 
 @dataclass
@@ -43,6 +57,40 @@ class CorrespondencePick:
     camera_id: str
     pixel_full_res: tuple[float, float]     # pixel centres at source resolution
     point_group_units: np.ndarray           # (3,) in the camera's group
+
+
+@dataclass
+class PointClick:
+    """2.6: one physical point (label) clicked in one camera. The same label in several cameras."""
+    point_label: str
+    camera_id: str
+    pixel_full_res: tuple[float, float]     # pixel centres at source resolution (Otticas: undistorted frame)
+
+
+@dataclass
+class StartSolution:
+    """Rough poses and points (reference units) the adjustment starts from."""
+    camera_to_world: dict[str, np.ndarray]
+    points: dict[str, np.ndarray]
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BundleSummary:
+    camera_to_world: dict[str, np.ndarray]          # metres, reference axes, origin camera unchanged
+    points: dict[str, np.ndarray]                   # metres
+    mismatch_by_click: dict[tuple[str, str], float] # (label, camera) → px
+    mismatch_by_camera: dict[str, float]            # rms px
+    position_uncertainty_cm: dict[str, float]
+    rotation_uncertainty_deg: dict[str, float]
+    depth_to_metres: dict[str, float]               # per camera: model depth × this = metres
+    deviation_by_measurement: dict[str, float]      # % (fit and check)
+    check_passed: bool | None
+    noise_px: float
+    warnings: list[str] = field(default_factory=list)
+    tape_from_clicks: dict[str, float] = field(default_factory=dict)   # fit tape → metres from the clicks + median tape scale
+    focal_suggestions: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    # Ottica → (fx used now, fx the clicks want, ± of that): only when off by more than FOCAL_SUGGESTION
 
 
 @dataclass
@@ -56,6 +104,23 @@ class TapeMeasurement:
     @property
     def name(self) -> str:
         return f"{self.first}–{self.second}"
+
+
+def duplicate_tapes(measurements: list[TapeMeasurement]) -> list[str]:
+    """Tapes that measure a pair already measured (in either order) or a point to itself."""
+    problems, seen = [], {}
+    for row, m in enumerate(measurements, start=1):
+        if not m.first or not m.second:
+            continue
+        if m.first == m.second:
+            problems.append(f"row {row}: {m.name} measures {m.first} to itself")
+            continue
+        key = (m.kind, frozenset((m.first, m.second)))
+        if key in seen:
+            problems.append(f"row {row}: {m.name} is already measured in row {seen[key]}")
+        else:
+            seen[key] = row
+    return problems
 
 
 @dataclass
@@ -94,6 +159,8 @@ class RigAlignmentStep:
         self.measurements: list[TapeMeasurement] = []
         self.floor: maths.PlaneCandidate | None = None
         self.origin_camera_id = self.default_origin_camera()
+        self.bundle: BundleSummary | None = None          # 2.6: when set, write_rig uses it (not the Sim3)
+        self.focal_scale: dict[str, float] = {}           # Ottica → × its lens-profile focal length (user accepted)
 
     # ── groups ──
     def group_of(self, camera_id: str) -> GroupEstimation:
@@ -361,17 +428,395 @@ class RigAlignmentStep:
             raise ValueError("a stereo panorama (the Suometry) can't be the origin: its eye is not single-viewpoint")
         self.origin_camera_id = camera_id
 
+    # ── 2.6: bundle adjustment ──
+    def all_camera_ids(self) -> list[str]:
+        return list(self.reference.camera_ids) + (list(self.ottica.camera_ids) if self.ottica is not None else [])
+
+    def intrinsics_of(self, camera_id: str) -> dict:
+        """A perspective camera's intrinsics (full resolution), with the focal length from the
+        clicks when the user accepted one."""
+        k = dict(self.group_of(camera_id).intrinsics_full[camera_id])
+        scale = self.focal_scale.get(camera_id, 1.0)
+        if scale != 1.0:
+            k["fx"], k["fy"] = k["fx"] * scale, k["fy"] * scale
+            k["source"] = f"{k.get('source', '?')}, focal × {scale:.4f} from the alignment clicks"
+        return k
+
+    def ray_of(self, camera_id: str, pixel_full_res: tuple[float, float]) -> np.ndarray:
+        """A click (source pixel centres; Otticas: the undistorted frame) → unit ray in camera axes."""
+        group = self.group_of(camera_id)
+        index = group.index_of(camera_id)
+        if group.projections[index] == "perspective":
+            ray = unproject_perspective([pixel_full_res], self.intrinsics_of(camera_id))[0]
+        else:
+            uv_model = group.records[index].source_to_output_pixel([pixel_full_res])[0]
+            height, width = group.depth.shape[1:]
+            ray = unproject_erp([uv_model], width, height, group.lat_ranges[index] or (90.0, -90.0))[0]
+        return ray / np.linalg.norm(ray)
+
+    def radians_per_pixel(self, camera_id: str) -> float:
+        group = self.group_of(camera_id)
+        index = group.index_of(camera_id)
+        if group.projections[index] == "perspective":
+            return 1.0 / self.intrinsics_of(camera_id)["fx"]
+        crop = group.records[index].crop_box
+        return 2 * np.pi / (crop[2] - crop[0])
+
+    def project(self, camera_id: str, camera_to_world: np.ndarray, point: np.ndarray) -> tuple[float, float] | None:
+        """A 3D point → its source pixel in that camera, or None when it can't be seen there."""
+        group = self.group_of(camera_id)
+        index = group.index_of(camera_id)
+        v = camera_to_world[:3, :3].T @ (np.asarray(point, np.float64) - camera_to_world[:3, 3])
+        record = group.records[index]
+        if group.projections[index] == "perspective":
+            if v[2] <= 1e-6:
+                return None
+            k = self.intrinsics_of(camera_id)
+            u, w = k["fx"] * v[0] / v[2] + k["cx"], k["fy"] * v[1] / v[2] + k["cy"]
+            width, height = record.source_size
+            return (float(u), float(w)) if 0 <= u <= width and 0 <= w <= height else None
+        height, width = group.depth.shape[1:]
+        lat_top, lat_bottom = np.radians(group.lat_ranges[index] or (90.0, -90.0))
+        longitude = np.arctan2(v[0], v[2])
+        latitude = np.arcsin(np.clip(-v[1] / np.linalg.norm(v), -1, 1))
+        row = (lat_top - latitude) / (lat_top - lat_bottom) * height
+        if not 0 <= row <= height:
+            return None
+        source = record.output_to_source_pixel([[(longitude / (2 * np.pi) + 0.5) * width, row]])[0]
+        return float(source[0]), float(source[1])
+
+    @staticmethod
+    def clicks_by_label(clicks: list[PointClick]) -> dict[str, dict[str, tuple[float, float]]]:
+        by_label: dict[str, dict[str, tuple[float, float]]] = {}
+        for click in clicks:
+            by_label.setdefault(click.point_label, {})[click.camera_id] = tuple(click.pixel_full_res)
+        return by_label
+
+    def _triangulate(self, seen: dict[str, tuple[float, float]], poses: dict[str, np.ndarray]) -> np.ndarray | None:
+        cameras = [c for c in seen if c in poses]
+        if len(cameras) < 2:
+            return None
+        directions = np.array([poses[c][:3, :3] @ self.ray_of(c, seen[c]) for c in cameras])
+        if ba.ray_angle_deg(directions) < MIN_RAY_ANGLE_DEG:
+            return None
+        return ba.triangulate(np.array([poses[c][:3, 3] for c in cameras]), directions)
+
+    def start_solution(self, clicks: list[PointClick]) -> StartSolution:
+        """Instas as PanoVGGT placed them; points where their Insta rays meet; each Ottica by PnP on
+        those points; then the remaining points from every placed camera. Reference units."""
+        by_label = self.clicks_by_label(clicks)
+        poses = {c: self.reference.camera_to_world[i].copy() for i, c in enumerate(self.reference.camera_ids)}
+        points, warnings = {}, []
+        for label, seen in by_label.items():
+            point = self._triangulate(seen, poses)
+            if point is not None:
+                points[label] = point
+        for camera_id in (self.ottica.camera_ids if self.ottica is not None else []):
+            shared = [label for label in by_label if camera_id in by_label[label] and label in points]
+            pose = None
+            if len(shared) >= 4:
+                pose = ba.pose_from_rays(np.array([points[l] for l in shared]),
+                                         np.array([self.ray_of(camera_id, by_label[l][camera_id]) for l in shared]))
+            if pose is None:
+                warnings.append(f"{camera_id}: {len(shared)} of its points are also clicked in 2+ Instas; it needs "
+                                f"4+ (well spread) to be placed")
+            else:
+                poses[camera_id] = pose
+        for label, seen in by_label.items():
+            if label not in points:
+                point = self._triangulate(seen, poses)
+                if point is not None:
+                    points[label] = point
+        return StartSolution(poses, points, warnings)
+
+    def guides(self, clicks: list[PointClick]) -> dict[tuple[str, str], tuple[float, float]]:
+        """Where each point should appear in the cameras it is not clicked in yet: (label, camera) →
+        source pixel. From the last adjustment when there is one, else from the start solution."""
+        by_label = self.clicks_by_label(clicks)
+        if self.bundle is not None:
+            poses = self.bundle.camera_to_world
+            points = {label: self._triangulate(seen, poses) for label, seen in by_label.items()}
+        else:
+            start = self.start_solution(clicks)
+            poses, points = start.camera_to_world, start.points
+        guides = {}
+        for label, point in points.items():
+            if point is None:
+                continue
+            for camera_id, pose in poses.items():
+                if camera_id not in by_label[label]:
+                    pixel = self.project(camera_id, pose, point)
+                    if pixel is not None:
+                        guides[(label, camera_id)] = pixel
+        return guides
+
+    def save_clicks(self, clicks: list[PointClick], floor_labels: list[str]) -> None:
+        path = self.session.picks_path()
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        data["clicks"] = [{"point_label": c.point_label, "camera_id": c.camera_id,
+                           "pixel_full_res": list(c.pixel_full_res)} for c in clicks]
+        data["floor_points"] = list(floor_labels)
+        data["focal_scale"] = dict(self.focal_scale)
+        self.session.alignment_folder().mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def load_clicks(self) -> tuple[list[PointClick], list[str]]:
+        path = self.session.picks_path()
+        if not path.is_file():
+            return [], []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        clicks = [PointClick(d["point_label"], d["camera_id"], tuple(d["pixel_full_res"])) for d in data.get("clicks", [])]
+        self.focal_scale = {c: float(v) for c, v in data.get("focal_scale", {}).items()}
+        clicked = {c.point_label for c in clicks}
+        return clicks, [label for label in data.get("floor_points", []) if label in clicked]   # drop stale ticks
+
+    @staticmethod
+    def _tape_distance(measurement: TapeMeasurement, poses: dict[str, np.ndarray], points: dict[str, np.ndarray]
+                       ) -> float:
+        if measurement.kind == "cameras":
+            table = {c: p[:3, 3] for c, p in poses.items()}
+        elif measurement.kind == "points":
+            table = points
+        else:
+            raise ValueError(f"unknown measurement kind {measurement.kind!r}")
+        missing = [name for name in (measurement.first, measurement.second) if name not in table]
+        if missing:
+            raise ValueError(f"{measurement.name}: {', '.join(missing)} not placed (a point needs clicks in 2+ cameras)")
+        return float(np.linalg.norm(table[measurement.first] - table[measurement.second]))
+
+    def solve(self, clicks: list[PointClick], measurements: list[TapeMeasurement]) -> BundleSummary:
+        """Bundle adjustment of every camera and point; the 'fit' tapes give metres."""
+        start = self.start_solution(clicks)
+        camera_ids = self.all_camera_ids()
+        unplaced = [c for c in camera_ids if c not in start.camera_to_world]
+        if unplaced:
+            raise ValueError("can't place " + ", ".join(unplaced) + ": " + "; ".join(start.warnings))
+        fit = [m for m in measurements if m.role == "fit"]
+        if not fit:
+            raise ValueError("add at least one tape measurement with the role 'fit' (it gives the metres)")
+        by_label = self.clicks_by_label(clicks)
+        labels = [label for label in by_label if label in start.points]
+        warnings = list(start.warnings)
+        skipped = [label for label in by_label if label not in start.points]
+        if skipped:
+            warnings.append(f"not used (clicked in fewer than 2 cameras, or rays nearly parallel): {', '.join(skipped)}")
+        k0 = float(np.mean([m.metres / self._tape_distance(m, start.camera_to_world, start.points) for m in fit]))
+        camera_index = {c: i for i, c in enumerate(camera_ids)}
+        label_index = {label: i for i, label in enumerate(labels)}
+        poses = np.array([start.camera_to_world[c] for c in camera_ids])
+        poses[:, :3, 3] *= k0
+        points = np.array([start.points[label] for label in labels]) * k0
+        observations, keys = [], []
+        for label in labels:
+            for camera_id, pixel in by_label[label].items():
+                if camera_id in camera_index:
+                    observations.append(ba.Observation(camera_index[camera_id], label_index[label],
+                                                       self.ray_of(camera_id, pixel), self.radians_per_pixel(camera_id)))
+                    keys.append((label, camera_id))
+        distances = []
+        for m in fit:
+            index = camera_index if m.kind == "cameras" else label_index
+            distances.append(ba.DistanceConstraint(m.kind, index[m.first], index[m.second], m.metres))
+        result = ba.bundle_adjust(poses, points, observations, distances, camera_index[self.origin_camera_id])
+        warnings += result.warnings
+        # A 'fit' tape is trusted almost completely (± 1 cm), so a wrong one bends the solve and the
+        # blame lands on good clicks. Re-check: the clicks alone fix the shape (one tape only sets the
+        # size); each fit tape then proposes its own scale, the median is the honest one, and a tape
+        # whose scale is off from it is the suspect.
+        tape_from_clicks = {}
+        if len(fit) < 2:
+            warnings.append("only one 'fit' tape: it can't be re-checked against the clicks (add a 2nd fit tape)")
+        else:
+            shape = ba.bundle_adjust(result.camera_to_world, result.points, observations, distances[:1],
+                                     camera_index[self.origin_camera_id])
+            shape_poses = {c: shape.camera_to_world[i] for c, i in camera_index.items()}
+            shape_points = {label: shape.points[i] for label, i in label_index.items()}
+            lengths = [self._tape_distance(m, shape_poses, shape_points) for m in fit]
+            median = float(np.median([m.metres / length for m, length in zip(fit, lengths)]))
+            suspects = []
+            for measurement, length in zip(fit, lengths):
+                tape_from_clicks[measurement.name] = median * length
+                off = measurement.metres / (median * length) - 1
+                if abs(off) > MEASUREMENT_WARNING:
+                    suspects.append(f"tape {measurement.name}: the clicks and the other tapes say {median * length:.2f} m, "
+                                    f"the tape says {measurement.metres:.2f} m ({100 * off:+.0f} %)")
+            if suspects and len(fit) == 2:
+                warnings.append("the two 'fit' tapes disagree with each other (add a 3rd fit tape to tell which is "
+                                "wrong): " + "; ".join(suspects))
+            else:
+                warnings += [f"{line}: re-measure it, or a wrong point/camera name?" for line in suspects]
+
+        # Lens-profile focal lengths can be off (a checkerboard that missed the image edges): solve once
+        # more letting each Ottica's focal length move, and suggest it when the clicks clearly want another
+        focal_suggestions = {}
+        perspective = [camera_index[c] for c in camera_ids if self.group_of(c).projections[
+                       self.group_of(c).index_of(c)] == "perspective" and sum(1 for k in keys if k[1] == c) >= 6]
+        if perspective:
+            free = ba.bundle_adjust(result.camera_to_world, result.points, observations, distances,
+                                    camera_index[self.origin_camera_id], tuple(perspective))
+            for i in perspective:
+                camera_id = camera_ids[i]
+                scale, sd = float(free.focal_scale[i]), float(free.focal_scale_sd[i])
+                if abs(scale - 1) > FOCAL_SUGGESTION and abs(scale - 1) > 2 * sd:
+                    fx = self.intrinsics_of(camera_id)["fx"]
+                    focal_suggestions[camera_id] = (fx, fx * scale, fx * sd)
+                    warnings.append(f"{camera_id}: the clicks want a focal length of {fx * scale:.0f} ± {fx * sd:.0f} px, "
+                                    f"not {fx:.0f} ({100 * (scale - 1):+.0f} %): the lens profile may be off")
+
+        solved_poses = {c: result.camera_to_world[i] for c, i in camera_index.items()}
+        solved_points = {label: result.points[i] for label, i in label_index.items()}
+        mismatch_by_click = {key: float(m) for key, m in zip(keys, result.mismatch_px)}
+        mismatch_by_camera, position_cm, rotation_deg = {}, {}, {}
+        for camera_id, i in camera_index.items():
+            own = [m for (label, c), m in mismatch_by_click.items() if c == camera_id]
+            mismatch_by_camera[camera_id] = float(np.sqrt(np.mean(np.square(own)))) if own else float("nan")
+            position_cm[camera_id] = float(100 * result.position_uncertainty_m[i])
+            rotation_deg[camera_id] = float(result.rotation_uncertainty_deg[i])
+            if len(own) < 6:
+                warnings.append(f"{camera_id}: only {len(own)} clicked points (6+ recommended, spread over the image)")
+            if position_cm[camera_id] > POSITION_UNCERTAINTY_WARNING_CM or rotation_deg[camera_id] > ROTATION_UNCERTAINTY_WARNING_DEG:
+                warnings.append(f"{camera_id}: badly determined (± {position_cm[camera_id]:.1f} cm, ± "
+                                f"{rotation_deg[camera_id]:.2f}°): add points around it, on other walls/heights")
+        unchecked = set()
+        for (label, camera_id), m, z, r in zip(keys, result.mismatch_px, result.standardised_mismatch, result.redundancy):
+            if r < 0.05:
+                unchecked.add(label)
+            elif z > ba.HUBER_THRESHOLD:
+                warnings.append(f"{label} in {camera_id}: {m:.1f} px off, more than its other clicks allow "
+                                f"(×{z:.1f}): wrong spot clicked?")
+        if unchecked:
+            warnings.append(f"can't be checked (seen by too few cameras, a wrong click there goes unnoticed): "
+                            f"{', '.join(sorted(unchecked))}: click them in more cameras")
+
+        deviations = {m.name: 100.0 * (self._tape_distance(m, solved_poses, solved_points) - m.metres) / m.metres
+                      for m in measurements}
+        checks = [m for m in measurements if m.role == "check"]
+        check_passed = all(abs(deviations[m.name]) <= 100 * MEASUREMENT_WARNING for m in checks) if checks else None
+        if not checks:
+            warnings.append("no 'check' measurement: the result can't be verified independently")
+        warnings += [f"tape {name}: off by {value:+.1f} %" for name, value in deviations.items()
+                     if abs(value) > 100 * MEASUREMENT_WARNING]
+
+        self.bundle = BundleSummary(solved_poses, solved_points, mismatch_by_click, mismatch_by_camera, position_cm,
+                                    rotation_deg, {}, deviations, check_passed, result.noise_px, warnings,
+                                    tape_from_clicks, focal_suggestions)
+        self.bundle.depth_to_metres = self._depth_scales(by_label)
+        self.measurements = list(measurements)
+        self.floor = None
+        return self.bundle
+
+    def accept_focal_lengths(self, focal_px: dict[str, float]) -> None:
+        """Use these focal lengths (px, fx; fy follows) for the Otticas from now on; solve again after."""
+        for camera_id, fx in focal_px.items():
+            profile_fx = self.group_of(camera_id).intrinsics_full[camera_id]["fx"]
+            self.focal_scale[camera_id] = fx / profile_fx
+        self.bundle, self.floor = None, None
+
+    def reset_focal_lengths(self) -> None:
+        self.focal_scale = {}
+        self.bundle, self.floor = None, None
+
+    def _depth_scales(self, by_label: dict[str, dict[str, tuple[float, float]]]) -> dict[str, float]:
+        """Per camera: median of (adjusted distance / model depth) over its clicks (the rig keeps
+        the model depth for later blocks)."""
+        scales = {}
+        for camera_id in self.all_camera_ids():
+            group = self.group_of(camera_id)
+            index = group.index_of(camera_id)
+            pose = self.bundle.camera_to_world[camera_id]
+            ratios = []
+            for label, seen in by_label.items():
+                if camera_id not in seen or label not in self.bundle.points:
+                    continue
+                depth = self._model_depth(camera_id, seen[camera_id])
+                if depth is None:
+                    continue
+                in_camera = pose[:3, :3].T @ (self.bundle.points[label] - pose[:3, 3])
+                metric = in_camera[2] if group.projections[index] == "perspective" else np.linalg.norm(in_camera)
+                ratios.append(metric / depth)
+            if ratios:
+                scales[camera_id] = float(np.median(ratios))
+        for camera_id in self.all_camera_ids():
+            if camera_id not in scales:
+                same_group = [scales[c] for c in self.group_of(camera_id).camera_ids if c in scales]
+                scales[camera_id] = float(np.median(same_group)) if same_group else 1.0
+                self.bundle.warnings.append(f"{camera_id}: no click on valid depth: its depth scale is borrowed")
+        return scales
+
+    def _model_depth(self, camera_id: str, pixel: tuple[float, float]) -> float | None:
+        """The model's depth under a click (radial for ERP, planar z for perspective), or None
+        outside the image / on an invalid pixel."""
+        group = self.group_of(camera_id)
+        index = group.index_of(camera_id)
+        u, v = group.records[index].source_to_output_pixel([pixel])[0]
+        row, column = int(np.floor(v)), int(np.floor(u))
+        if not (0 <= row < group.depth.shape[1] and 0 <= column < group.depth.shape[2]):
+            return None
+        if not group.valid[index][row, column]:
+            return None
+        return float(group.depth[index][row, column])
+
+    def _point_from_depth(self, camera_id: str, pixel: tuple[float, float]) -> np.ndarray | None:
+        """A click seen by one camera only → world point (metres) from that camera's depth map,
+        scaled by the solve. Less precise than a point the solve placed."""
+        depth = self._model_depth(camera_id, pixel)
+        if depth is None:
+            return None
+        metric = depth * self.bundle.depth_to_metres[camera_id]
+        ray = self.ray_of(camera_id, pixel)
+        group = self.group_of(camera_id)
+        in_camera = ray * (metric / ray[2] if group.projections[group.index_of(camera_id)] == "perspective" else metric)
+        pose = self.bundle.camera_to_world[camera_id]
+        return pose[:3, :3] @ in_camera + pose[:3, 3]
+
+    def level_from_floor_points(self, labels: list[str], clicks: list[PointClick]
+                                ) -> tuple[maths.PlaneCandidate | str, list[str]]:
+        """The floor through the ticked points. A point the solve placed is used as solved; one
+        clicked in a single camera takes its position from that camera's depth. Returns the plane
+        (or why not) and one line per ticked point saying how it was used."""
+        if self.bundle is None:
+            return "solve first", []
+        by_label = self.clicks_by_label(clicks)
+        points, notes = [], []
+        for label in labels:
+            seen = by_label.get(label, {})
+            if label in self.bundle.points:
+                points.append(self.bundle.points[label])
+                notes.append(f"{label}: solved position ({len(seen)} cameras)")
+                continue
+            from_depth = next(((c, p) for c, p in ((c, self._point_from_depth(c, seen[c])) for c in seen)
+                               if p is not None), None)
+            if from_depth is None:
+                notes.append(f"{label}: ignored ({'no clicks' if not seen else 'no valid depth under its click'})")
+                continue
+            points.append(from_depth[1])
+            notes.append(f"{label}: from {from_depth[0]}'s depth (less precise: click it in a 2nd camera to improve)")
+        if len(points) < 3:
+            return "tick at least 3 usable points that lie on the floor", notes
+        points = np.array(points)
+        usable, problems = maths.point_configuration_problems(points)
+        if not usable:
+            return "; ".join(problems), notes
+        normal, offset = maths.orient_plane(*maths.fit_plane(points), self.up_hint())
+        centres = np.array([p[:3, 3] for p in self.bundle.camera_to_world.values()])
+        plane = maths.PlaneCandidate(normal, offset, len(points), bool(np.all(centres @ normal + offset > 0)), "points")
+        return plane, notes
+
     # ── rig.json ──
     def write_rig(self) -> CameraRig:
-        if self.ottica is not None and self.alignment is None:
-            raise ValueError("align the Ottica group first")
-        k = self._require_scale()
+        if self.bundle is None and self.ottica is not None and self.alignment is None:
+            raise ValueError("solve first")
         if self.floor is None:
             raise ValueError("choose the floor first")
-        origin_index = self.reference.index_of(self.origin_camera_id)
-        origin_pose = self.reference.camera_to_world[origin_index]
+        if self.bundle is not None:
+            k = 1.0
+            origin_pose = self.bundle.camera_to_world[self.origin_camera_id]
+            origin_metric = origin_pose[:3, 3].copy()
+        else:
+            k = self._require_scale()
+            origin_pose = self.reference.camera_to_world[self.reference.index_of(self.origin_camera_id)]
+            origin_metric = k * origin_pose[:3, 3]
         levelling = maths.levelling_rotation(self.floor.normal, origin_pose[:3, 2])
-        origin_metric = k * origin_pose[:3, 3]
         floor_z = float(-self.floor.offset - self.floor.normal @ origin_metric)
 
         folder = self.session.alignment_folder()
@@ -382,10 +827,15 @@ class RigAlignmentStep:
             if group is None:
                 continue
             sim3 = self._sim3() if group is self.ottica else (1.0, np.eye(3), np.zeros(3))
-            to_metres = k * sim3[0]
             for index, camera_id in enumerate(group.camera_ids):
                 settings = self.settings[camera_id]
-                pose = maths.compose_world_pose(group.camera_to_world[index], *sim3, k, levelling, origin_metric)
+                if self.bundle is not None:
+                    to_metres = self.bundle.depth_to_metres[camera_id]
+                    pose = maths.compose_world_pose(self.bundle.camera_to_world[camera_id], 1.0, np.eye(3), np.zeros(3),
+                                                    1.0, levelling, origin_metric)
+                else:
+                    to_metres = k * sim3[0]
+                    pose = maths.compose_world_pose(group.camera_to_world[index], *sim3, k, levelling, origin_metric)
                 frame = read_colour_image(self.session.frame_path(camera_id))
                 profile = load_lens_profile(settings) if not settings.is_panorama else None
                 full = CameraImagePreparer(settings, load_static_mask(settings), profile).prepare(frame, FULL_RESOLUTION)
@@ -395,7 +845,7 @@ class RigAlignmentStep:
                 record = group.records[index]
                 intrinsics = None
                 if group.projections[index] == "perspective":
-                    intrinsics = {key: group.intrinsics_full[camera_id][key] for key in ("fx", "fy", "cx", "cy", "source")}
+                    intrinsics = {key: self.intrinsics_of(camera_id)[key] for key in ("fx", "fy", "cx", "cy", "source")}
                 entries.append(CameraRigEntry(
                     camera_id=camera_id, name=settings.name, projection=group.projections[index],
                     preparation_fingerprint=settings.preparation_fingerprint(),
@@ -421,6 +871,8 @@ class RigAlignmentStep:
                 cloud_colours.append(group.images[index][::MERGED_CLOUD_STRIDE, ::MERGED_CLOUD_STRIDE][valid])
         maths.write_ply(folder / "merged.ply", np.concatenate(cloud_points), np.concatenate(cloud_colours))
 
+        if self.bundle is not None:
+            return self._write_bundle_rig(entries, floor_z, levelling, origin_metric)
         alignment = {
             "metres_per_reference_unit": k,
             "sim3_ottica_to_reference": {"scale": self._sim3()[0], "rotation": self._sim3()[1], "translation": self._sim3()[2]},
@@ -446,6 +898,38 @@ class RigAlignmentStep:
             "camera_centres_world": {e.camera_id: np.round(e.camera_to_world[:3, 3], 4).tolist() for e in entries},
         }
         (folder / "report.json").write_text(json.dumps(report, indent=2, default=_json_default), encoding="utf-8")
+        rig.save(self.session.rig_path())                       # last: rig.json = the step is done
+        return rig
+
+    def _write_bundle_rig(self, entries, floor_z, levelling, origin_metric) -> CameraRig:
+        b = self.bundle
+        alignment = {
+            "method": "bundle_adjustment",
+            "levelling_rotation": levelling, "origin_metric": origin_metric,
+            "floor": {"normal": self.floor.normal, "offset": self.floor.offset, "source": self.floor.source},
+            "mismatch_by_camera_px": b.mismatch_by_camera,
+            "position_uncertainty_cm": b.position_uncertainty_cm, "rotation_uncertainty_deg": b.rotation_uncertainty_deg,
+            "depth_to_metres": b.depth_to_metres,
+            "measurement_deviations_pct": b.deviation_by_measurement, "check_passed": b.check_passed,
+        }
+        rig = CameraRig(session_id=self.session.session_id, floor_z=floor_z, reference_camera_id=self.origin_camera_id,
+                        cameras=entries, alignment=alignment)
+        report = {
+            "created": datetime.now().isoformat(timespec="seconds"),
+            "method": "bundle_adjustment",
+            "clicks": len(b.mismatch_by_click), "points": len(b.points),
+            "mismatch_by_click_px": {f"{label} {camera}": value for (label, camera), value in b.mismatch_by_click.items()},
+            "mismatch_by_camera_px": b.mismatch_by_camera, "noise_px": b.noise_px,
+            "position_uncertainty_cm": b.position_uncertainty_cm, "rotation_uncertainty_deg": b.rotation_uncertainty_deg,
+            "depth_to_metres": b.depth_to_metres,
+            "focal_scale_from_clicks": dict(self.focal_scale), "focal_suggestions_px": b.focal_suggestions,
+            "measurements": [asdict(m) for m in self.measurements],
+            "measurement_deviations_pct": b.deviation_by_measurement, "check_passed": b.check_passed,
+            "warnings": b.warnings, "floor_z": floor_z,
+            "camera_centres_world": {e.camera_id: np.round(e.camera_to_world[:3, 3], 4).tolist() for e in entries},
+        }
+        (self.session.alignment_folder() / "report.json").write_text(
+            json.dumps(report, indent=2, default=_json_default), encoding="utf-8")
         rig.save(self.session.rig_path())                       # last: rig.json = the step is done
         return rig
 
