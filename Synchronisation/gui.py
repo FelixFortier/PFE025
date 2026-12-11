@@ -109,10 +109,24 @@ def _offset_color(abs_ms: float) -> str:
     return _RED
 
 
+def _skip_pixels_for_preview(frame: np.ndarray, target_w: int,
+                             target_h: int) -> np.ndarray:
+    """Keep every n-th pixel of a frame much bigger than its preview tile.
+
+    An area resize of a full 4K frame took ~48 ms per camera on the GUI
+    thread (measured with 5 cameras). The tile is a few hundred pixels wide,
+    so we keep at least twice the tile size and let INTER_AREA do the rest.
+    """
+    h, w = frame.shape[:2]
+    step = min(w // max(1, 2 * target_w), h // max(1, 2 * target_h))
+    return frame[::step, ::step] if step > 1 else frame
+
+
 def _cv_to_pixmap(frame: np.ndarray, target_w: int, target_h: int,
                   keep_ratio: bool = False) -> QPixmap:
     """Convertit une frame BGR en QPixmap.
     keep_ratio=True → letterbox (bords noirs), False → étirer."""
+    frame = _skip_pixels_for_preview(frame, target_w, target_h)
     if keep_ratio:
         h, w = frame.shape[:2]
         scale = min(target_w / w, target_h / h)
@@ -364,8 +378,8 @@ class RecordingWorker(threading.Thread):
         StreamAligner → Queue(maxsize=8) → RecordingWorker → RecordingFileWriter
         GUI           → preview only (aucun enregistrement dans _refresh_video)
 
-    NOTE: Les frames sont intentionnellement copiées avant le push dans la
-    queue pour garantir l'immutabilité des snapshots inter-thread.
+    NOTE: Les frames ne sont PAS copiées avant le push (voir
+    `_push_snapshot_to_rec`) : aucune source ne réécrit une frame déjà bufferisée.
 
     NOTE: Les caméras Ottica tournent nativement à ~60fps, mais la timeline
     d'enregistrement est gouvernée par le StreamAligner (~28fps). ~50% des
@@ -850,7 +864,7 @@ class MainWindow(QMainWindow):
             pass
 
     def _push_snapshot_to_rec(self, snapshot: AlignedSnapshot, aligner_enabled: bool):
-        """Push une copie du snapshot dans la queue d'enregistrement.
+        """Push le snapshot (sans copie des frames, voir plus bas) dans la queue d'enregistrement.
 
         Déduplication côté producteur : on ignore les snapshots dont le
         reference_ntp n'a pas changé (même instant logique).
@@ -873,31 +887,16 @@ class MainWindow(QMainWindow):
             return
         self._last_snap_ntp = snapshot.reference_ntp
 
-        # Copie des frames numpy pour isolation mémoire inter-thread.
-        # NOTE: Frames are intentionally copied before queue push
-        # to guarantee snapshot immutability across threads.
-        # Memory cost (~200 MB peak) preferred over shared-buffer corruption.
-        copied_frames: dict = {}
-        for cid, tf in snapshot.frames.items():
-            if tf is not None:
-                copied_frames[cid] = TimestampedFrame(
-                    frame=tf.frame.copy(),
-                    ntp_timestamp=tf.ntp_timestamp,
-                    capture_monotonic=tf.capture_monotonic,
-                    sequence_number=tf.sequence_number,
-                    timestamp_source=tf.timestamp_source,
-                    confidence=tf.confidence,
-                    stream_pts_ms=tf.stream_pts_ms,
-                )
-            else:
-                copied_frames[cid] = None
-
-        copied = AlignedSnapshot(
-            reference_ntp=snapshot.reference_ntp,
-            frames=copied_frames,
-            residuals_ms=dict(snapshot.residuals_ms),
-        )
-
+        # The snapshot goes into the queue as is, without copying its frames.
+        # Copying 5 frames (~72 MB) took 48-52 ms per snapshot here, which
+        # capped recording at ~19 snapshots/s (measured 2026-12-10). It is safe:
+        #   - the aligner builds a new snapshot (new dicts) on every call;
+        #   - no stream writes into a frame after buffering it: NDI and
+        #     in-process RTP make a new array per frame, and separate-process
+        #     frames are read-only views (a write would raise);
+        #   - a separate-process frame stays valid until its shared-memory
+        #     slot is reused, ~6 s after it arrived; this queue holds at most
+        #     8 snapshots (~0.3 s at 30/s).
         if self._rec_queue.full():
             try:
                 self._rec_queue.get_nowait()
@@ -909,7 +908,7 @@ class MainWindow(QMainWindow):
             except queue.Empty:
                 pass
         try:
-            self._rec_queue.put_nowait((copied, aligner_enabled))
+            self._rec_queue.put_nowait((snapshot, aligner_enabled))
         except queue.Full:
             pass
 

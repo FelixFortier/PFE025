@@ -62,6 +62,7 @@ if _NDI_SRC:
 from ndi_camera_stream import NdiCameraStream
 from PyQt5.QtWidgets import QApplication
 from rtp_camera_stream import RtpCameraStream
+from process_camera_stream import ProcessCameraStream
 import config
 from gui import MainWindow
 from ntp_clock import NTPClock
@@ -147,7 +148,15 @@ class MainRuntime:
             elif protocol == "rtsp":
                 decoder_backend = config.get_model_attribute(self.configs,model, "decoder")
                 hw_accel = config.get_model_attribute(self.configs,model, "hw_accel")
-                cs = RtpCameraStream(
+                # "separate_process": the stream runs in its own process (own GIL);
+                # see process_camera_stream.py. Off or missing = in this process.
+                extra_settings = {}
+                stream_class = RtpCameraStream
+                if config.get_model_attribute(self.configs, model, "separate_process"):
+                    stream_class = ProcessCameraStream
+                    extra_settings["expected_resolution"] = config.get_model_attribute(
+                        self.configs, model, "resolution")
+                cs = stream_class(
                     camera_id=cam_cfg["id"],
                     name=cam_cfg["name"],
                     model=cam_cfg["model"],
@@ -159,6 +168,7 @@ class MainRuntime:
                     flip=bool(cam_cfg.get("flip", False)),
                     decoder_backend=decoder_backend,
                     hw_hwaccel=hw_accel,
+                    **extra_settings,
                 )
             else :
                 print(f"[CamSync] {cam_cfg['name']} uses a protocol other than NDI or RTSP, skipping.", flush=True)
