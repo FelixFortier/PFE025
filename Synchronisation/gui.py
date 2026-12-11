@@ -663,6 +663,9 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._start_timers()
+        self._last_metrics_log = 0.0
+        self.logged_delta_ms = 0.0
+        self.logged_temp_res_ms = 0.0
 
     # ── Construction UI ───────────────────────────────────────────────────────
 
@@ -1222,6 +1225,7 @@ class MainWindow(QMainWindow):
                                + getattr(cam, "calib_delay_sec", 0.0))
                     cam_vis = cam_tf.ntp_timestamp + cam_eff
                     delta_ms = (cam_vis - ref_vis) * 1000.0
+                    self.logged_delta_ms = max(self.logged_delta_ms, abs(delta_ms)) # For logging
                     self._plot_history[cid].append(delta_ms)
                 else:
                     if cid not in self._plot_history:
@@ -1232,20 +1236,31 @@ class MainWindow(QMainWindow):
                 if self.runtime.aligner.is_enabled and snap is not None:
                     cam_residual = snap.residuals_ms.get(cid)
                     if cam_residual is not None:
-                        self._plot_history_raw[cid].append(
-                            cam_residual - ref_residual)
+                        self.logged_temp_res_ms = max(self.logged_temp_res_ms, abs(cam_residual - ref_residual)) # For logging
+                        self._plot_history_raw[cid].append(cam_residual - ref_residual)
                     else:
                         self._plot_history_raw[cid].append(float("nan"))
                 else:
                     cam_raw = cam.last_ntp_timestamp
                     ref_raw = ref_cam.last_ntp_timestamp
                     if cam_raw and ref_raw:
-                        self._plot_history_raw[cid].append(
-                            (cam_raw - ref_raw) * 1000.0)
+                        self.logged_temp_res_ms = max(self.logged_temp_res_ms, abs((cam_raw - ref_raw) * 1000.0)) # For logging
+                        self._plot_history_raw[cid].append((cam_raw - ref_raw) * 1000.0)
                     else:
                         self._plot_history_raw[cid].append(float("nan"))
 
             self._plot_time_history.append(t_sec)
+
+            now = time.monotonic()
+            if now - self._last_metrics_log > 2.0:
+                self.runtime.metrics_engine.log_summary(
+                    max_offset_ms=max_off_display,
+                    avg_jitter_ms=avg_jitter,
+                    avg_drift_ms_per_sec=avg_drift,
+                    visual_desync_ms=self.logged_delta_ms,
+                    max_residual_ms=self.logged_temp_res_ms,
+                )
+                self._last_metrics_log = now
 
             # Marker vertical si l'état d'alignement a changé
             if self.runtime.aligner.is_enabled != self._last_align_state:

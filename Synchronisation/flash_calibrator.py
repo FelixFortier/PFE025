@@ -25,11 +25,13 @@ Le résultat est ``{camera_id: ntp_timestamp}`` au moment du franchissement.
 
 from __future__ import annotations
 
+import csv
+import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
-
+import datetime
 import numpy as np
 
 
@@ -70,6 +72,8 @@ class FlashResult:
     spread_ms: float
     relative_offsets_ms: dict[str, float]  # par rapport au plus précoce
     not_detected: list[str]                # noms des caméras sans détection
+    detected_count: int = 0
+    total_count: int = 0
 
 
 class FlashCalibrator:
@@ -364,8 +368,47 @@ class FlashCalibrator:
             spread_ms=spread,
             relative_offsets_ms=offsets,
             not_detected=not_detected,
+            detected_count=len(detections),
+            total_count=len(self._states),
         )
 
+    def log_flash_results(self):
+
+        self._flash_metrics_writer = None
+        self._flash_metrics_file = None
+
+        csv_dir = "logs"
+
+        os.makedirs(csv_dir, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        path = os.path.join(csv_dir, f"flash_metrics_{ts}.csv")
+        self._flash_metrics_file = open(path, "w", newline="", encoding="utf-8")
+        self._flash_metrics_writer = csv.writer(self._flash_metrics_file)
+        self._flash_metrics_writer.writerow([
+            "timestamp",
+            "camera_count",
+            "detected_count",
+            "spread_ms",
+            "max_relative_offset_ms",
+        ])
+
+        max_offset = (
+            max(self._result.relative_offsets_ms.values())
+            if self._result.relative_offsets_ms
+            else 0.0
+        )
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+        self._flash_metrics_writer.writerow([
+            datetime.now().isoformat(),
+            self._result.total_count,
+            self._result.detected_count,
+            f"{self._result.spread_ms:.3f}",
+            f"{max_offset:.3f}",
+        ])
+
+        self._flash_metrics_file.flush()
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
