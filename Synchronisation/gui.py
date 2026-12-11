@@ -21,7 +21,7 @@ import os
 import queue
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import traceback
 from fractions import Fraction
 from collections import deque
 import pyqtgraph as pg
@@ -50,13 +50,13 @@ pg.setConfigOptions(exitCleanup=True)
 
 import config
 from settings_window import SettingsDialog
-from calibration.calibration_window import CalibrationWindow
 from gst_camera_stream import TimestampedFrame
 from flash_calibrator import FlashCalibrator
 from ntp_clock import NTPClock
 from stream_aligner import AlignedSnapshot, StreamAligner
 from sync_metrics import SyncMetricsEngine
-from tmiv_saver import write_tmiv_metadata
+from recording_files.recording_file_writer import RecordingFileWriter, RecordingRefusedError
+from shared.camera_settings import load_camera_settings
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  PALETTE
@@ -355,195 +355,64 @@ class CameraWidget(QFrame):
 class RecordingWorker(threading.Thread):
     """Thread d'enregistrement découplé du GUI.
 
-    Consomme des AlignedSnapshot depuis une queue bornée (maxsize=8) et écrit
-    les frames dans des fichiers MKV (MJPEG) via PyAV avec timestamps PTS réels.
+    Consomme des items `(AlignedSnapshot, aligner_enabled)` depuis une queue
+    bornée (maxsize=8) et les passe au `RecordingFileWriter`, qui possède le
+    format des fichiers (spec R1–R8 : fichiers nommés par camera_id,
+    snapshots.csv, recording.json, frames répétées signalées).
 
     Architecture :
-        StreamAligner → Queue(maxsize=8) → RecordingWorker → PyAV MP4
+        StreamAligner → Queue(maxsize=8) → RecordingWorker → RecordingFileWriter
         GUI           → preview only (aucun enregistrement dans _refresh_video)
 
     NOTE: Les frames sont intentionnellement copiées avant le push dans la
     queue pour garantir l'immutabilité des snapshots inter-thread.
-    Coût mémoire : ~200 Mo au pic (8 snapshots × 4 cams × ~6 Mo/frame),
-    préféré à tout risque de corruption silencieuse par buffer partagé.
 
     NOTE: Les caméras Ottica tournent nativement à ~60fps, mais la timeline
-    d'enregistrement est gouvernée par le StreamAligner (~28fps, flux le plus
-    lent). ~50% des frames Ottica sont intentionnellement abandonnées.
-    C'est le compromis retenu pour garantir un playback synchronisé (Option A).
+    d'enregistrement est gouvernée par le StreamAligner (~28fps). ~50% des
+    frames Ottica sont intentionnellement abandonnées (Option A).
+
+    `dropped` est incrémenté par le GUI quand la queue est pleine.
+    Après l'arrêt : `manifest` (RecordingManifest) ou `error` (texte).
     """
 
-    def __init__(self, snapshot_queue: queue.Queue,
-                 cameras: list,
-                 rec_paths: dict,   # camera_id → chemin .mp4
-                 csv_paths: dict,   # camera_id → chemin .csv
-                 ):
+    def __init__(self, snapshot_queue: queue.Queue, writer: RecordingFileWriter):
         super().__init__(name="RecordingWorker", daemon=True)
-        self._queue    = snapshot_queue
-        self._cameras  = cameras
-        self._rec_paths = rec_paths
-        self._csv_paths = csv_paths
-        self.written = 0   # snapshots écrits (toutes cams simultanément)
-        self.dropped = 0   # snapshots droppés (queue pleine)
+        self._queue = snapshot_queue
+        self.writer = writer
+        self.dropped = 0          # snapshots droppés (queue pleine), compté par le GUI
+        self.error: str = ""      # raison d'un arrêt anormal (montrée par le GUI)
+        self.manifest = None      # RecordingManifest, rempli à la fermeture
 
-    def _init_cam_writer(self, cam, tf,
-                         yuv_files: dict, frame_sizes: dict,
-                         csv_files: dict, frame_idx: dict) -> None:
-        """Initialise le fichier YUV420p brut (I420) + CSV pour une caméra.
-
-        Extrait du run() pour permettre l'initialisation tardive d'une caméra
-        qui n'avait pas encore de frame au premier snapshot.
-        Les dimensions doivent être paires (requis par YUV420 / TMIV).
-        """
-        path = self._rec_paths.get(cam.camera_id)
-        if not path:
-            return
-        h, w = tf.frame.shape[:2]
-
-        # Fichier binaire brut : chaque frame = Y(w×h) + U(w/2×h/2) + V(w/2×h/2)
-        yuv_files[cam.camera_id]   = open(str(path), 'wb')
-        frame_sizes[cam.camera_id] = (w, h)
-        frame_idx[cam.camera_id]   = 0
-
-        csv_path = self._csv_paths.get(cam.camera_id)
-        if csv_path:
-            f = open(csv_path, 'w', encoding='utf-8')
-            f.write("frame_idx,ntp_timestamp,mean_luma\n")
-            csv_files[cam.camera_id] = f
+    @property
+    def written(self) -> int:
+        """Snapshots écrits (toutes caméras simultanément)."""
+        return self.writer.snapshot_count
 
     def run(self):
-        yuv_files:   dict = {}   # camera_id → file handle (binaire brut I420)
-        frame_sizes: dict = {}   # camera_id → (width, height)
-        csv_files:   dict = {}   # camera_id → file handle
-        frame_idx:   dict = {}   # camera_id → int
-        start_ntp: float | None = None
-
-        # Pool d'encodage persistant : évite l'overhead de spawn/teardown
-        # de threads à chaque snapshot (~10-30 ms économisés par tour).
-        pool = ThreadPoolExecutor(
-            max_workers=max(1, len(self._cameras)),
-            thread_name_prefix="RecEnc",
-        )
-
         try:
             while True:
-                snapshot = self._queue.get()
-
-                # Sentinel → arrêt propre
-                if snapshot is None:
+                item = self._queue.get()
+                if item is None:                      # sentinel → arrêt propre
                     break
-
-                # ── Initialisation au premier snapshot ──────────────────
-                if start_ntp is None:
-                    start_ntp = snapshot.reference_ntp
-                    for cam in self._cameras:
-                        tf = snapshot.frames.get(cam.camera_id)
-                        if tf is None or tf.frame is None:
-                            print(
-                                f"[RecordingWorker] WARNING : caméra "
-                                f"{cam.name} absente du premier snapshot "
-                                f"— sera initialisée dès qu'une frame arrive.",
-                                flush=True,
-                            )
-                            continue
-                        self._init_cam_writer(
-                            cam, tf, yuv_files, frame_sizes, csv_files, frame_idx
-                        )
-
-                # ── Initialisation tardive des caméras manquantes ───────
-                # (au cas où la caméra n'avait pas encore de frame au premier
-                # snapshot, elle est ajoutée dès qu'une frame est disponible).
-                for cam in self._cameras:
-                    if cam.camera_id in yuv_files:
-                        continue
-                    tf = snapshot.frames.get(cam.camera_id)
-                    if tf is None or tf.frame is None:
-                        continue
-                    self._init_cam_writer(
-                        cam, tf, yuv_files, frame_sizes, csv_files, frame_idx
-                    )
-                    print(
-                        f"[RecordingWorker] Caméra {cam.name} initialisée "
-                        f"tardivement (première frame reçue).",
-                        flush=True,
-                    )
-
+                snapshot, aligner_enabled = item
                 t_write_start = time.monotonic()
-
-                # ── Conversion YUV420p (I420) et écriture brute ───────
-                # cv2.cvtColor libère le GIL → conversion C réellement parallèle.
-                # Chaque frame BGR→I420 : ~2-5 ms/cam, écriture I/O directe.
-                # Format : Y plane (w×h) + U plane (w/2×h/2) + V plane (w/2×h/2).
-                def _encode_cam(cam):
-                    tf = snapshot.frames.get(cam.camera_id)
-                    if tf is None or cam.camera_id not in yuv_files:
-                        return
-                    yuv_file = yuv_files[cam.camera_id]
-
-                    # Conversion BGR → YUV420p planar I420 (non compressé)
-                    # Les dimensions doivent être paires (requis par YUV420).
-                    yuv = cv2.cvtColor(tf.frame, cv2.COLOR_BGR2YUV_I420)
-                    yuv_file.write(yuv.tobytes())
-
-                    idx        = frame_idx[cam.camera_id]
-                    h_frame    = tf.frame.shape[0]
-                    mean_luma  = float(yuv[:h_frame].mean())  # plan Y uniquement
-                    csv_f      = csv_files.get(cam.camera_id)
-                    if csv_f:
-                        csv_f.write(f"{idx},{tf.ntp_timestamp:.6f},{mean_luma:.2f}\n")
-                    frame_idx[cam.camera_id] = idx + 1
-
-                futures = [pool.submit(_encode_cam, cam) for cam in self._cameras]
-                for f in as_completed(futures):
-                    f.result()  # propage les exceptions éventuelles
-
-                self.written += 1
-
+                self.writer.write_snapshot(snapshot, aligner_enabled, self.dropped)
                 write_ms = (time.monotonic() - t_write_start) * 1000.0
                 if write_ms > 100.0:
-                    print(f"[RecordingWorker] Latence écriture élevée : "
-                          f"{write_ms:.0f} ms", flush=True)
-
+                    print(f"[RecordingWorker] Latence écriture élevée : {write_ms:.0f} ms", flush=True)
+        except RecordingRefusedError as e:
+            self.error = f"Recording refused: {e}"
+            print(f"[RecordingWorker] {self.error}", flush=True)
+        except Exception as e:
+            self.error = f"Recording stopped by an error: {e!r}"
+            print(f"[RecordingWorker] {self.error}", flush=True)
+            traceback.print_exc()
         finally:
-            # ── Fermeture des fichiers YUV bruts ────────────────────────
-            for cam_id, yuv_f in yuv_files.items():
-                try:
-                    yuv_f.flush()
-                    yuv_f.close()
-                except Exception as e:
-                    print(f"[RecordingWorker] Close YUV {cam_id}: {e}", flush=True)
-
-            # ── Écriture des métadonnées TMIV ───────────────────────────
-            if self._rec_paths and frame_sizes:
-                _first = next(iter(self._rec_paths.values()), None)
-                if _first:
-                    write_tmiv_metadata(
-                        out_dir     = os.path.dirname(_first),
-                        cameras     = self._cameras,
-                        rec_paths   = self._rec_paths,
-                        frame_sizes = frame_sizes,
-                        n_frames    = max(frame_idx.values()) if frame_idx else self.written,
-                    )
-
-            for f in csv_files.values():
-                try:
-                    f.flush()
-                    f.close()
-                except Exception:
-                    pass
-
-            # Arrêt propre du pool d'encodage persistant.
             try:
-                pool.shutdown(wait=True, cancel_futures=True)
-            except TypeError:
-                # cancel_futures requiert Python 3.9+ ; fallback
-                try:
-                    pool.shutdown(wait=True)
-                except Exception:
-                    pass
-            except Exception:
-                pass
-
+                self.manifest = self.writer.close(self.dropped)
+            except Exception as e:
+                self.error = self.error or f"Could not close the recording: {e!r}"
+                print(f"[RecordingWorker] close: {e!r}", flush=True)
             print(f"[RecordingWorker] Done — {self.written} snapshots written, "
                   f"{self.dropped} dropped.", flush=True)
 
@@ -672,23 +541,6 @@ class MainWindow(QMainWindow):
         """)
         self._btn_flash_reset.clicked.connect(self._on_flash_calib_reset)
         tb.addWidget(self._btn_flash_reset)
-
-        self._btn_calibration = QPushButton("▦  Calibration")
-        self._btn_calibration.setFixedSize(120, 28)
-        self._btn_calibration.setToolTip(
-            "Geometric calibration (checkerboard): estimates intrinsics,\n"
-            "relative position and rotation of each camera.")
-        self._btn_calibration.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #1f6feb; color: white;
-                border: none; border-radius: 4px;
-                font-size: 11px; font-weight: bold;
-            }}
-            QPushButton:hover   {{ background-color: {_BLUE}; }}
-            QPushButton:pressed {{ background-color: #1158c7; }}
-        """)
-        self._btn_calibration.clicked.connect(self._on_calibration)
-        tb.addWidget(self._btn_calibration)
 
         self._btn_record = QPushButton("\u23fa  Record")
         self._btn_record.setFixedSize(120, 28)
@@ -915,10 +767,13 @@ class MainWindow(QMainWindow):
             return
         # Détection crash worker (depuis le thread Qt — accès widgets OK ici)
         if self._rec_worker is not None and not self._rec_worker.is_alive():
+            rec_error = self._rec_worker.error or "the recording thread stopped"
             self._recording = False
             self._rec_worker = None
             self._rec_queue  = None
             self._lbl_rec_elapsed.setVisible(False)
+            self._show_validation_message("\u2716", _RED, "Recording stopped", rec_error,
+                                          f"Folder: {self._record_dir}", 20000)
             self._btn_record.setText("\u23fa  Record")
             self._btn_record.setStyleSheet(f"""
                 QPushButton {{
@@ -936,6 +791,11 @@ class MainWindow(QMainWindow):
         m = int((elapsed % 3600) // 60)
         s = int(elapsed % 60)
         nframes = self._rec_worker.written if self._rec_worker else 0
+        if self._rec_worker is not None and not self._rec_worker.writer.started:
+            waiting = ", ".join(self._cam_name_by_id.get(cid, cid)
+                                for cid in self._rec_worker.writer.waiting_for)
+            self._lbl_rec_elapsed.setText(f"\u23fa  waiting for: {waiting}")
+            return
         if h > 0:
             text = f"\u23fa  {h:d}:{m:02d}:{s:02d}  ({nframes} snapshots)"
         else:
@@ -944,7 +804,36 @@ class MainWindow(QMainWindow):
 
     # ── Slots ─────────────────────────────────────────────────────────────────
 
-    def _push_snapshot_to_rec(self, snapshot: AlignedSnapshot):
+    def _note_aligner_state_for_recording(self, reason: str):
+        """Enregistre offsets + délais courants dans recording.json (spec R5), si on enregistre."""
+        if self._rec_worker is None:
+            return
+        delays_ms = {
+            cam.camera_id: {
+                "display": getattr(cam, "display_delay_sec", 0.0) * 1000.0,
+                "calibration": getattr(cam, "calib_delay_sec", 0.0) * 1000.0,
+                "dynamic": getattr(cam, "dynamic_delay_sec", 0.0) * 1000.0,
+            }
+            for cam in self.runtime.streams
+        }
+        self._rec_worker.writer.note_aligner_change(
+            reason, self.runtime.aligner.is_enabled, self.runtime.aligner.get_offsets(), delays_ms)
+
+    def _show_validation_message(self, icon: str, color: str, title: str,
+                                 detail: str, extra: str, duration_ms: int):
+        """Message temporaire dans la barre de validation."""
+        try:
+            self._lbl_val_icon.setText(icon)
+            self._lbl_val_icon.setStyleSheet(_style(color, 16, bold=True))
+            self._lbl_val_title.setText(title)
+            self._lbl_val_detail.setText(detail)
+            self._lbl_val_spread.setText(extra)
+            self._validation_bar.setVisible(True)
+            QTimer.singleShot(duration_ms, lambda: self._validation_bar.setVisible(False))
+        except Exception:
+            pass
+
+    def _push_snapshot_to_rec(self, snapshot: AlignedSnapshot, aligner_enabled: bool):
         """Push une copie du snapshot dans la queue d'enregistrement.
 
         Déduplication côté producteur : on ignore les snapshots dont le
@@ -1004,7 +893,7 @@ class MainWindow(QMainWindow):
             except queue.Empty:
                 pass
         try:
-            self._rec_queue.put_nowait(copied)
+            self._rec_queue.put_nowait((copied, aligner_enabled))
         except queue.Full:
             pass
 
@@ -1041,8 +930,9 @@ class MainWindow(QMainWindow):
             t0 = time.monotonic()
             if self._recording:
                 try:
+                    aligner_enabled = self.runtime.aligner.is_enabled
                     snapshot = self.runtime.aligner.get_aligned_frames()
-                    self._push_snapshot_to_rec(snapshot)
+                    self._push_snapshot_to_rec(snapshot, aligner_enabled)
                 except Exception as e:
                     print(f"[RecPushThread] Erreur : {e}", flush=True)
             # Sleep le reste de la période, en restant interruptible.
@@ -1088,7 +978,8 @@ class MainWindow(QMainWindow):
         self._card_jitter.set_value(avg_jitter,   color=_offset_color(avg_jitter))
         self._card_drift.set_value(drift_per_min, fmt="{:+.2f}")
 
-        self.runtime.aligner.check_drift_recalib(metrics)
+        if self.runtime.aligner.check_drift_recalib(metrics):
+            self._note_aligner_state_for_recording("drift recalibration")
 
         # ── Mise à jour graphique : désynchronisation visuelle réelle ────────
         # On trace le « temps visuel » de chaque frame affichée vs la référence :
@@ -1349,6 +1240,7 @@ class MainWindow(QMainWindow):
         for cam in self.runtime.streams:
             if hasattr(cam, "set_calibration_delay"):
                 cam.set_calibration_delay(0.0)
+        self._note_aligner_state_for_recording("flash calibration reset")
         print("[FlashCalib] Calibration RESET — all calib_delay set to 0 ms, "
               "history cleared.", flush=True)
         self._lbl_val_icon.setText("↺")
@@ -1493,6 +1385,8 @@ class MainWindow(QMainWindow):
         # reçoit un délai = (offset_max - offset_cam) pour que la plus en
         # avance attende les autres. Résultat : spread visuel → ~0.
         applied = self._apply_flash_calibration(result)
+        if not applied.get("_rejected"):
+            self._note_aligner_state_for_recording("flash calibration")
 
         # ── Mesure rejetée (flash mal détecté, outlier timestamps) ────────
         if applied.get("_rejected"):
@@ -1621,24 +1515,27 @@ class MainWindow(QMainWindow):
                 f"Cam_Synchro \u2014 \u23fa REC")
             print("[CamSync] Recording format: YUV420p raw I420 — TMIV compatible",
                   flush=True)
-            rec_paths: dict[str, str] = {}
-            csv_paths: dict[str, str] = {}
-            for cam in self.runtime.streams:
-                safe_name = cam.name.replace(" ", "_").replace("/", "_").replace("#", "N")
-                rec_paths[cam.camera_id] = os.path.join(
-                    self._record_dir, f"{safe_name}.yuv")
-                csv_paths[cam.camera_id] = os.path.join(
-                    self._record_dir, f"{safe_name}.csv")
+            # Fichiers nommés par camera_id (spec R3) ; réglages lus par camera_id.
+            settings_warnings: list[str] = []
+            camera_settings = load_camera_settings(self.runtime.configs or {}, settings_warnings)
+            for w in settings_warnings:
+                print(f"[CamSync] Config warning: {w}", flush=True)
+            writer = RecordingFileWriter(
+                folder=self._record_dir,
+                cameras=[camera_settings[cam.camera_id] for cam in self.runtime.streams],
+                time_reference_camera_id=self.runtime.aligner.reference_camera_id,
+            )
 
             self._last_snap_ntp = 0.0
             self._rec_queue  = queue.Queue(maxsize=8)
-            self._rec_worker = RecordingWorker(
-                snapshot_queue=self._rec_queue,
-                cameras=self.runtime.streams,
-                rec_paths=rec_paths,
-                csv_paths=csv_paths,
-            )
+            self._rec_worker = RecordingWorker(snapshot_queue=self._rec_queue, writer=writer)
+            self._note_aligner_state_for_recording("start")
             self._rec_worker.start()
+            if not self.runtime.aligner.is_enabled:
+                self._show_validation_message(
+                    "\u26a0", _ORANGE, "Recording WITHOUT stream alignment",
+                    "Align streams for a synchronised recording; these snapshots are flagged in snapshots.csv.",
+                    "", 10000)
 
             # Activer le flag après avoir démarré le worker
             self._recording = True
@@ -1659,6 +1556,7 @@ class MainWindow(QMainWindow):
 
             # 2. Sentinel → flush encodeurs → fermer containers → join
             if self._rec_queue is not None and self._rec_worker is not None:
+                self._note_aligner_state_for_recording("stop")
                 self._rec_queue.put(None)
                 self._rec_worker.join(timeout=30.0)
                 if self._rec_worker.is_alive():
@@ -1667,6 +1565,8 @@ class MainWindow(QMainWindow):
 
             written = self._rec_worker.written if self._rec_worker else 0
             dropped = self._rec_worker.dropped if self._rec_worker else 0
+            manifest = self._rec_worker.manifest if self._rec_worker else None
+            rec_error = self._rec_worker.error if self._rec_worker else ""
             self._rec_worker = None
             self._rec_queue  = None
 
@@ -1677,10 +1577,14 @@ class MainWindow(QMainWindow):
             summary_parts = []
             fps_real = (written / elapsed) if elapsed > 0 else 0.0
             for cam in self.runtime.streams:
-                print(f"[CamSync]   {cam.name:<22}  {written:5d} frames  "
-                      f"({fps_real:5.1f} fps avg)", flush=True)
-                summary_parts.append(
-                    f"{cam.name}: {written} frames ({fps_real:.1f} fps)")
+                info = manifest.cameras.get(cam.camera_id) if manifest else None
+                frames = info.frame_count if info else 0
+                flags = f"  FLAGGED: {'; '.join(info.flagged)}" if info and info.flagged else ""
+                print(f"[CamSync]   {cam.name:<22}  {frames:5d} frames  "
+                      f"({fps_real:5.1f} snapshots/s avg){flags}", flush=True)
+                summary_parts.append(f"{cam.name}: {frames} frames{' (flagged)' if flags else ''}")
+            if written == 0 and not rec_error:
+                rec_error = "Nothing written: some camera never delivered a frame."
 
             # Affiche le résumé dans la barre de validation pendant 15 s
             try:
@@ -1689,7 +1593,7 @@ class MainWindow(QMainWindow):
                 m = int(elapsed // 60); s = int(elapsed % 60)
                 self._lbl_val_title.setText(
                     f"Recording finished  {m:02d}:{s:02d}  ({len(self.runtime.streams)} cameras)")
-                self._lbl_val_detail.setText("   ".join(summary_parts))
+                self._lbl_val_detail.setText(rec_error or "   ".join(summary_parts))
                 self._lbl_val_spread.setText(f"Saved → {self._record_dir}")
                 self._validation_bar.setVisible(True)
                 QTimer.singleShot(15000,
@@ -1713,6 +1617,8 @@ class MainWindow(QMainWindow):
 
     def _on_align_toggle(self):
         self.runtime.aligner.toggle()
+        self._note_aligner_state_for_recording(
+            "alignment on" if self.runtime.aligner.is_enabled else "alignment off")
         if self.runtime.aligner.is_enabled:
             self._btn_align.setText("\u2713  Aligned")
             self._btn_align.setStyleSheet(f"""
@@ -1742,37 +1648,6 @@ class MainWindow(QMainWindow):
             self.runtime.restart()
 
     # ── Geometric calibration ────────────────────────────────────────────────
-
-    def _on_calibration(self):
-        win = getattr(self, "_calib_window", None)
-        if win is not None:
-            try:
-                win.showNormal()
-                win.raise_()
-                win.activateWindow()
-                return
-            except RuntimeError:        # already deleted by Qt
-                pass
-        configs = getattr(self.runtime, "configs", {}) or {}
-        model_of = {c["id"]: c.get("model") for c in configs.get("cameras", [])}
-        projections = {
-            cam.camera_id: config.get_model_attribute(
-                configs, model_of.get(cam.camera_id), "projection")
-            for cam in self.runtime.streams
-        } if configs else {}
-        win = CalibrationWindow(self.runtime.streams, projections, self)
-        win.destroyed.connect(lambda *_: setattr(self, "_calib_window", None))
-        self._calib_window = win
-        win.show()
-
-    def _close_calibration_window(self):
-        win = getattr(self, "_calib_window", None)
-        self._calib_window = None
-        if win is not None:
-            try:
-                win.close()
-            except RuntimeError:
-                pass
 
     def rebuild_graph_state(self):
 
@@ -1856,9 +1731,6 @@ class MainWindow(QMainWindow):
     
     def rebuild_grid(self):
 
-        # the streams are replaced: the calibration window would keep the old ones
-        self._close_calibration_window()
-
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget():
@@ -1880,8 +1752,6 @@ class MainWindow(QMainWindow):
     # ── Fermeture propre ──────────────────────────────────────────────────────
 
     def closeEvent(self, event):
-
-        self._close_calibration_window()
 
         try:
             self._plot_widget.close()

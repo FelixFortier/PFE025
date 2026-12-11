@@ -142,6 +142,7 @@ class MainRuntime:
                     ndi_bandwidth=ndi_bw,
                     display_delay_ms=cam_cfg.get("display_delay_ms", 0.0),
                     use_synthetic_clock=bool(cam_cfg.get("use_synthetic_clock", False)),
+                    flip=bool(cam_cfg.get("flip", False)),
                 )
             elif protocol == "rtsp":
                 decoder_backend = config.get_model_attribute(self.configs,model, "decoder")

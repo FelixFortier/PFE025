@@ -139,6 +139,10 @@ class ModelsTab(QWidget):
 
         self.configs = configs
         self.current_model = None
+        # Row whose values are in the form. Its edits are written back into
+        # self.configs before another model is shown (bug fix: switching rows
+        # used to discard the previous model's edits).
+        self._shown_row = -1
 
         root = QHBoxLayout(self)
 
@@ -187,12 +191,16 @@ class ModelsTab(QWidget):
             self.list_models.setCurrentRow(0)
 
     def populate(self):
+        self.list_models.blockSignals(True)
         self.list_models.clear()
 
         for model in self.configs["models"]:
             self.list_models.addItem(model["name"])
+        self.list_models.blockSignals(False)
 
     def load_model(self, row):
+        self._store_form()
+        self._shown_row = row
         if row < 0:
             return
 
@@ -206,6 +214,8 @@ class ModelsTab(QWidget):
             self.current_model.get("projection", "perspective"))
 
     def add_model(self):
+        self._store_form()
+        self._shown_row = -1
         model = {
             "name": "New Model",
             "bandwidth": "",
@@ -226,13 +236,21 @@ class ModelsTab(QWidget):
             return
 
         del self.configs["models"][row]
+        self._shown_row = -1          # the form showed the deleted model: drop it
 
         self.populate()
+        if self.list_models.count():
+            self.list_models.setCurrentRow(min(row, self.list_models.count() - 1))
 
     def save(self):
-        row = self.list_models.currentRow()
+        """Write the form into the shown model and refresh the names in the list."""
+        self._store_form()
+        for i, model in enumerate(self.configs["models"]):
+            self.list_models.item(i).setText(model["name"])
 
-        if row < 0:
+    def _store_form(self):
+        row = self._shown_row
+        if not 0 <= row < len(self.configs["models"]):
             return
 
         model = self.configs["models"][row]
@@ -243,14 +261,16 @@ class ModelsTab(QWidget):
         model["hw_accel"] = self.hw_accel.text()
         model["projection"] = self.projection.currentText()
 
-        self.populate()
-
 
 class CamerasTab(QWidget):
     def __init__(self, configs):
         super().__init__()
 
         self.configs = configs
+        # Row whose values are in the form. Its edits are written back into
+        # self.configs before another camera is shown (bug fix: switching rows
+        # used to discard the previous camera's edits, e.g. its flip).
+        self._shown_row = -1
 
         root = QHBoxLayout(self)
 
@@ -312,10 +332,12 @@ class CamerasTab(QWidget):
             self.list_cameras.setCurrentRow(0)
 
     def populate(self):
+        self.list_cameras.blockSignals(True)
         self.list_cameras.clear()
 
         for camera in self.configs["cameras"]:
             self.list_cameras.addItem(camera["name"])
+        self.list_cameras.blockSignals(False)
 
         current_model = self.model.currentText()
 
@@ -333,6 +355,8 @@ class CamerasTab(QWidget):
         self.model.blockSignals(False)
 
     def load_camera(self, row):
+        self._store_form()
+        self._shown_row = row
         if row < 0:
             return
 
@@ -358,6 +382,8 @@ class CamerasTab(QWidget):
         )
 
     def add_camera(self):
+        self._store_form()
+        self._shown_row = -1
         camera = {
             "id": "new_camera",
             "name": "New Camera",
@@ -384,13 +410,21 @@ class CamerasTab(QWidget):
             return
 
         del self.configs["cameras"][row]
+        self._shown_row = -1          # the form showed the deleted camera: drop it
 
         self.populate()
+        if self.list_cameras.count():
+            self.list_cameras.setCurrentRow(min(row, self.list_cameras.count() - 1))
 
     def save(self):
-        row = self.list_cameras.currentRow()
+        """Write the form into the shown camera and refresh the names in the list."""
+        self._store_form()
+        for i, camera in enumerate(self.configs["cameras"]):
+            self.list_cameras.item(i).setText(camera["name"])
 
-        if row < 0:
+    def _store_form(self):
+        row = self._shown_row
+        if not 0 <= row < len(self.configs["cameras"]):
             return
 
         camera = self.configs["cameras"][row]
@@ -405,8 +439,6 @@ class CamerasTab(QWidget):
         camera["display_delay_ms"] = self.delay.value()
         camera["enabled"] = self.enabled.isChecked()
         camera["flip"] = self.flip.isChecked()
-
-        self.populate()
 
 
 if __name__ == "__main__":

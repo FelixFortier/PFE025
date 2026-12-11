@@ -1,5 +1,6 @@
 """
-pattern.py – Checkerboard pattern definition and detection.
+checkerboard_pattern.py – Checkerboard pattern definition and detection.
+(Moved unchanged from calibration/pattern.py, 2026-12-10.)
 
 Board frame convention (same as OpenCV / the old MATLAB code):
   origin = first inner corner, X along a row of `cols` corners,
@@ -59,7 +60,7 @@ def _canonical_order(corners: np.ndarray) -> np.ndarray:
     can return the corners starting from either end. To get the same board
     origin in every camera we keep the order whose first corner is *above*
     the last one in the image. This assumes the cameras are roughly upright
-    and the board is on a wall (see README notes in parameter_engine.py).
+    and the board is on a wall (see checkerboard_detection.py).
     """
     corners = np.asarray(corners, np.float32).reshape(-1, 1, 2)
     if corners[0, 0, 1] > corners[-1, 0, 1]:

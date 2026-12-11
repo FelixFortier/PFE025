@@ -5,27 +5,75 @@
     "SYNC_BUFFER_SEC": 5.0,
     "JITTER_WINDOW_SIZE": 60,
     "PLAYOUT_DELAY_MS": 5000,
+    "model_environments": {
+        "panovggt": {
+            "model_name": "panovggt",
+            "conda_env_name": "panovggt",
+            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/panovggt/python.exe",
+            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/PanoVGGT",
+            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/PanoVGGT/checkpoints/model.pt"
+        },
+        "vggt": {
+            "model_name": "vggt",
+            "conda_env_name": null,
+            "python_executable": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test/.venv/Scripts/python.exe",
+            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test",
+            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test/weights/model.pt"
+        },
+        "dap": {
+            "model_name": "dap",
+            "conda_env_name": "dap",
+            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/dap/python.exe",
+            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/Model/DAP",
+            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/Model/DAP_weights/model.pth"
+        },
+        "video_depth_anything": {
+            "model_name": "video_depth_anything",
+            "conda_env_name": "vda",
+            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/vda/python.exe",
+            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/Model/Video-Depth-Anything",
+            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/Model/Video-Depth-Anything/checkpoints/metric_video_depth_anything_vitl.pth"
+        }
+    },
+    "tmiv": {
+        "encoder_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivEncoder.exe",
+        "mux_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivMultiplexer.exe",
+        "vvenc_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/vvencapp.exe",
+        "decoder_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivDecoder.exe",
+        "renderer_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivRenderer.exe",
+        "encode_cfg": "tmiv_encode.json",
+        "mux_cfg": "tmiv_mux.json"
+    },
     "models": [
         {
             "name": "Ottica 4K",
             "bandwidth": "highest",
             "decoder": "",
             "hw_accel": "",
-            "projection": "perspective"
+            "projection": "perspective",
+            "resolution": [
+                1280,
+                720
+            ]
         },
         {
             "name": "Insta 360 Pro2",
             "bandwidth": "",
             "decoder": "pyav",
             "hw_accel": "",
-            "projection": "equirect"
+            "projection": "equirect",
+            "resolution": [
+                3840,
+                1920
+            ]
         },
         {
             "name": "Suometry",
             "bandwidth": "",
             "decoder": "",
             "hw_accel": "",
-            "projection": "equirect_stereo_tb"
+            "projection": "equirect_stereo_tb",
+            "resolution": null
         }
     ],
     "cameras": [
@@ -38,7 +86,12 @@
             "url": "10.180.145.13:5961",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": null,
+            "lat_top_deg": null,
+            "lat_bottom_deg": null,
+            "lens_profile": null,
+            "static_mask": null
         },
         {
             "id": "ottica_4k_2",
@@ -49,7 +102,12 @@
             "url": "10.180.145.58:5961",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": null,
+            "lat_top_deg": null,
+            "lat_bottom_deg": null,
+            "lens_profile": null,
+            "static_mask": null
         },
         {
             "id": "insta360_pro2_1",
@@ -58,9 +116,14 @@
             "ip": "10.180.145.19",
             "protocol": "rtsp",
             "url": "rtsp://10.180.145.19/live/live",
-            "flip": false,
+            "flip": true,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": null,
+            "lat_top_deg": 90.0,
+            "lat_bottom_deg": -90.0,
+            "lens_profile": null,
+            "static_mask": null
         },
         {
             "id": "insta360_pro2_2",
@@ -69,9 +132,14 @@
             "ip": "10.180.145.20",
             "protocol": "rtsp",
             "url": "rtsp://10.180.145.20/live/live",
-            "flip": false,
+            "flip": true,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": null,
+            "lat_top_deg": 90.0,
+            "lat_bottom_deg": -90.0,
+            "lens_profile": null,
+            "static_mask": null
         },
         {
             "id": "insta360_pro2_3",
@@ -80,9 +148,14 @@
             "ip": "10.180.145.53",
             "protocol": "rtsp",
             "url": "rtsp://10.180.145.53/live/live",
-            "flip": false,
+            "flip": true,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": null,
+            "lat_top_deg": 90.0,
+            "lat_bottom_deg": -90.0,
+            "lens_profile": null,
+            "static_mask": null
         },
         {
             "id": "suometry",
@@ -93,7 +166,12 @@
             "url": "rtsp://10.180.145.41:8554/live",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": true
+            "enabled": true,
+            "stereo_eye": "top",
+            "lat_top_deg": 90.0,
+            "lat_bottom_deg": -90.0,
+            "lens_profile": null,
+            "static_mask": null
         }
     ]
 }

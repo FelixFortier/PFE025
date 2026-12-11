@@ -143,8 +143,11 @@ class NdiCameraStream:
         ndi_bandwidth: str = "lowest",
         display_delay_ms: float = 0.0,
         use_synthetic_clock: bool = False,
+        flip: bool = False,
     ):
         self.camera_id = camera_id
+        # Rotation 180° à la réception (caméra montée à l'envers), comme RtpCameraStream.
+        self._flip = bool(flip)
         self.name = name
         self.model = model
         self.ndi_url = ndi_url
@@ -422,6 +425,8 @@ class NdiCameraStream:
 
                 frame = _extract_bgr(v)
                 ndi.recv_free_video_v2(recv, v)
+                if frame is not None and self._flip:
+                    frame = np.ascontiguousarray(frame[::-1, ::-1])  # = cv2.flip(frame, -1)
 
                 if frame is not None:
                     if not self._logged_resolution:

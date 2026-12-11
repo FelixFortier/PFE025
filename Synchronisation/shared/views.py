@@ -1,5 +1,6 @@
 """
 views.py – Projections, virtual views and geometry helpers.
+(Moved unchanged from calibration/views.py, 2026-12-10.)
 
 Projections (model attribute "projection" in config.json):
   perspective         classic camera, pinhole + distortion (needs intrinsics)

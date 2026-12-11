@@ -1,6 +1,6 @@
 # PFE025 — Pose calibration → depth → TMIV: implementation plan
 
-Written 2026-12-10 from the design sessions on the dev PC. **Nothing in this plan is built yet.**
+Written 2026-12-10 from the design sessions on the dev PC. **Phase 0 (lab PC setup) is done (2026-12-10, see section 2); phase 1 steps 1–2 are built (not committed), steps 3–5 are not.** Panorama depth = DAP since 2026-12-10 (it replaced RePer360 after the lab test).
 This file is the single source of truth for the design. When a design decision changes during the build, update this file in the same commit (with the user's OK, see rule 3).
 
 ---
@@ -14,7 +14,7 @@ The document is long (about 130 KB). Do NOT load it all at once.
    - A. Data contract and prohibitions: the rules every file and function must respect. **Flag any violation you see**, in new or existing code.
    - B. Pipeline decisions.
    - C. Environment constraints.
-   - D. Model environments + E0 results (lab PC measurements, DAP test plan).
+   - D. Model environments + E0 results (lab PC measurements, DAP test results: DAP replaces RePer360, 2026-12-10).
    - E. Architecture: classes, signatures, call traces, changes to existing code.
    - F. Blocks 1–3 spec (Capture, Estimate, Alignment).
    - G. Blocks 4–5 spec (recorder prerequisites, Depth, TMIV export).
@@ -46,17 +46,18 @@ Names: "calibration" in the existing app means TIME sync (FlashCalibrator). Geom
 Order matters: each phase produces the files the next one reads ("folders are the contract").
 
 **Phase 0 — Lab PC setup** (sections C, D)
-- Install Python 3.14 for the app (per-user installer, own venv; leave C:\Python312 alone). Check that NDI loads on 3.14: the repo ships `NDIlib.cp313-win_amd64.pyd`.
-- Fill `config.json` → `model_environments` (PanoVGGT, VGGT, RePer360, VDA: python or conda env, repo folder, checkpoint) and `tmiv` (keep the existing keys, add the decoder and renderer).
-- Put the two existing thin runners (`model_runners/run_reper360.py`, `model_runners/run_video_depth_anything.py`, currently untracked on the lab PC) in the repo. First apply the 3 VDA runner fixes:
-  - the expected fp16 "WARNING" line becomes normal output;
-  - the memory-overflow check compares with the free GPU memory measured at start;
-  - save the npz uncompressed.
-  Then ask the user to commit.
-- Measure PanoVGGT and VGGT memory and time on the A4000 16 GB.
-- Build or locate TMIV v24 (TmivEncoder, TmivMultiplexer, TmivDecoder/Renderer) and vvencapp.
-- **DAP test** (section D, "DAP fit check", tests a–g) side by side with RePer360. Report to the user before any design change; switch only by the stated rule.
-- Re-take the Insta_3 still (its bottom third was black).
+Status 2026-12-10: phase 0 is DONE except the user's commit.
+- DONE: Python 3.14.10 per-user (`%LOCALAPPDATA%\Programs\Python\Python314`, not on PATH), app venv `Travail_PFE\app_venv314` (outside the repo). NDI works on 3.14 through the PyPI `ndi-python` cp314 wheel (already in requirements.txt), checked with both live Otticas through `NdiCameraStream` (1280×720, ~60 fps). Python 3.14 ignores the repo's `NDIlib.cp313-win_amd64.pyd` (kept for 3.13 users).
+- DONE: `config.json` → `model_environments` (panovggt, vggt, dap, video_depth_anything: model_name, conda_env_name, python_executable, repository_folder, checkpoint_path) and `tmiv` (the colleague's keys `encoder_exe`, `mux_exe`, `vvenc_exe`, `encode_cfg`, `mux_cfg` + new `decoder_exe`, `renderer_exe`). The paths are specific to the lab PC. **Phase 4:** `TmivToolPaths` fields (encoder, multiplexer, decoder, renderer, vvenc) are filled by mapping these keys (encoder_exe→encoder, mux_exe→multiplexer, …), not by `TmivToolPaths(**config["tmiv"])`.
+- DONE: thin runners `model_runners/run_dap.py` and `model_runners/run_video_depth_anything.py` (untracked until the user commits). The 3 VDA fixes are applied and tested (output bit-identical to E0):
+  - the fp16 "WARNING" line is gone (the precision is on the `config:` line);
+  - the memory-overflow check compares peak RESERVED memory with the free GPU memory measured at start (peak allocated misses spills: at input 448, allocated 14.7 GB < 16 GB free, reserved 20.2 GB);
+  - the npz is saved uncompressed.
+  All runners read images with np.fromfile + cv2.imdecode (rule 8). `run_reper360.py` is superseded by `run_dap.py` (not part of the design; the user decides whether to commit it).
+- SKIPPED (user 2026-12-10): PanoVGGT/VGGT memory and time; they run fine on the A4000.
+- DONE: TMIV 24.0.0 (TmivEncoder, TmivMultiplexer, TmivDecoder, TmivRenderer; 277/277 unit tests pass) and vvencapp 1.12.0 built locally in `Travail_PFE\tools\` (`build_tmiv.bat`, notes in `TMIV_BUILD_NOTES.md`: Miniconda must be off PATH, one `auto`→`bool` patch for MSVC 17.0). Paths in config.json `tmiv`.
+- DONE: DAP test a–g + tape check. **DAP replaces RePer360** (user decision 2026-12-10). See section D, "DAP results".
+- DONE: the clean Insta_3 still is `AAAPOINTCLOUDS\im5_im\3_cut.png` (same capture as `images\Insta_3.png`, black rows 1289–1919 filled). The CAUSE of the black bottom third is unknown: watch for it in recordings (the black-region auto-mask in 4.4 step 2 covers it).
 
 **Phase 1 — Shared base + recorder prerequisites** (sections A, E Shared/Recorder, G "R. Recorder prerequisites")
 - Move `calibration/views.py` and the checkerboard code out of `Synchronisation/calibration/` first. The old package is deleted only after the move.
@@ -64,10 +65,13 @@ Order matters: each phase produces the files the next one reads ("folders are th
 - Recorder R1–R8:
   - files named by camera_id;
   - `recording.json` + `snapshots.csv`;
-  - repeated frames flagged;
+  - repeated frames flagged, with the reason: `repeated_missing` (no frame from that camera for the snapshot) or `repeated_same_frame` (the aligner handed over the same frame again; normal for a camera slower than the snapshot rate) (user 2026-12-10);
   - NDI `flip`.
   Use the duplicate-free RecordingWorker. No legacy-recording support.
 - Check: record 10 s with all cameras; every file has the same frame count, and the manifest is correct.
+- Status 2026-12-10, step 1 (recorder) DONE, not committed: `shared/camera_settings.py`, `recording_files/` (writer + RecordingFolder), NDI `flip`, `StreamAligner.reference_camera_id`, gui.py wiring (no T01.json; aligner changes and flash-calib changes logged in recording.json; the label names the cameras the recording waits for), config.json `resolution` per model + per-camera `stereo_eye`, `lat_*_deg`, `lens_profile`, `static_mask`; 11 unit tests (`Synchronisation/tests`, pytest from `requirements-dev.txt`). Live check (Suometry offline, 5 cameras): 35 snapshots, equal frame counts, file sizes exact, manifest/flags correct. NOT changed: the NDI "→" print (main.py already makes stdout UTF-8, so the app can't crash on it). R6 deviation: a timestamp going backwards is FLAGGED, not a file stop (an aligner recalibration can also move a camera's chosen frame back; stopping would lose good data); only a frame-size change stops a file.
+- Status 2026-12-10, step 2 (move + removal of `calibration/`) DONE, not committed: `calibration/views.py` → `shared/views.py` (unchanged); `calibration/pattern.py` → `intrinsics/checkerboard_pattern.py` (unchanged); the checkerboard detection and lens-calibration maths of `parameter_engine.py` → `intrinsics/checkerboard_detection.py` as plain functions (`detect_checkerboard_in_frame`, `calibrate_perspective_intrinsics`, `intrinsics_for_image_size`; no engine, threads or files; nothing calls them until block 0). `calibration/` deleted with `CalibrationWindow` and `ParameterFindingEngine` (incl. its checkerboard EXTRINSIC code, replaced by the new pose calibration); the "▦ Calibration" button and its handlers removed from gui.py. 3 tests added (17 pass); the app starts with live cameras.
+- Also fixed 2026-12-10 (existing code): the settings window saved only the camera/model selected when Apply was pressed; edits to other rows were lost (settings_window.py, 3 tests).
 
 **Phase 2 — Pose calibration, blocks 1–3** (sections B, E Blocks 1–3, F)
 - Capture → Estimate (PanoVGGT for the panoramas, VGGT for all Otticas as one group) → 2D picking → Umeyama → tape scale → floor levelling → `rig.json`, plus `rig_camera_choices.json` (Suometry include/exclude).
@@ -97,14 +101,19 @@ Order matters: each phase produces the files the next one reads ("folders are th
 Decided and closed: everything in sections A–H marked as decided. The user still has to **review the signatures in section E**; small adjustments during the build are fine if they respect section A.
 
 Verify during the build (tests exist or it is a measurement; not design discussions):
-- Suometry: horizon on the middle row, eye layout, flip over NDI. **The Suometry has never been tested.**
+- Suometry: horizon on the middle row, eye layout, flip over NDI. **The Suometry has never been tested** (offline on 2026-12-10: RTSP connection refused). config.json `stereo_eye: "top"` is a guess.
+- **Recording throughput (found 2026-12-10, existing app, not caused by phase 1) → separate issue and branch, see `docs/handoff_stream_performance.md`.** Diagnosed 2026-12-10: no single step is too slow; the threads of all cameras + GUI wait on each other for Python's GIL in one process (Instas 15 fps with 3 Instas alone, ~9 fps with all cameras). Original note: with 5 cameras the app writes only ~3–5 snapshots/s (old and new recorder alike, 3 A/B runs each) and drops ~30–60 % of snapshots; the Instas decode only 6–12 fps. Block 4's clip fps = the slowest camera's rate, so this caps the TMIV frame rate. To investigate before real recordings (CPU decoding of three 4K H.264 streams + 4K previews in one process?).
+- **Insta timestamps (found 2026-12-10):** Insta frames are stamped ~14 s IN THE FUTURE of the host clock (age_last ≈ −14 s), and the aligner offsets for the Instas moved from about −8 s to −13 s within 10 s. Existing behaviour; affects sync quality.
+- **Instas recorded upside down (found 2026-12-10):** all three hang from the ceiling and config.json has `flip: false`, so recordings store them upside down (prohibited input for every model). Fix = `flip: true` for the Instas (RTSP flip already works), user to confirm. **DONE 2026-12-10 (user): `flip: true` for the three Instas in config.json.**
 - The Ottica 1280×720 crop for VGGT (e.g. 1268×720 → 518×294): arithmetic, do it at build.
 - TMIV rotation direction and rounding: synthetic test 5.6.1.
-- PanoVGGT/VGGT memory on 16 GB.
-- NDI on Python 3.14.
-- RePer360's 10 m saturation. The room is 11.78 m long and RePer360 overestimates by 12–24%, so far walls will have holes. The depth report shows how many. The DAP test may solve it.
-- Processing time: about 41 min for a 30 s clip, of which RePer360 is ~75%. Possible levers: DAP (faster), RePer360 at a lower frame rate, batching, dropping the Suometry if the leave-one-out test says it adds nothing.
-- Expected scales: ~0.8–0.9 for RePer360, ~1.15–1.2 for VDA. Warnings near the edges are normal.
+- PanoVGGT/VGGT memory on 16 GB: not measured (user: they run fine).
+- NDI on Python 3.14: works (PyPI `ndi-python` cp314). Found while testing, not fixed (existing app code): a `print` with "→" raises UnicodeEncodeError when stdout is not UTF-8 (redirected output), which breaks the NDI capture loop; and `NdiCameraStream.stop()` hung > 60 s in a test script.
+- DAP far range: no cap, but it mildly under-reads far walls (one wall: −7.7 % after the per-camera scale at 10.7 m). depth_fit.json logs ref/pred by distance bin (4.9) to see whether one scale per camera is enough.
+- Processing time: ESTIMATE ~17 min for a 30 s clip (was ~41 min with RePer360 at ~75 %; DAP is 0.12 s/frame vs 0.52). Derived, not measured: time a real clip. Levers if needed: lower fps, dropping the Suometry if the leave-one-out test says it adds nothing.
+- Expected scales: ~1.0–1.1 for DAP (tape check ×0.99, ×1.11, ×1.07), ~1.15–1.2 for VDA. Warnings near the edges are normal.
+- DAP temporal flicker on video: untested (single-image model). Check on ~100 frames of a static clip (per-pixel temporal std) before tuning the 4.8 stabiliser.
+- The Suometry with DAP (half-height eye stretched ×2, black pole): untested.
 
 ---
 
@@ -150,9 +159,9 @@ Old name → new name (2026-12-10): `calibration_sessions/` → `pose_calibratio
    - rig.json stays untouched after block 3. The Suometry include/exclude choice (from leave-one-out 5.6.3) goes in a small file next to it: `rig_camera_choices.json`, per camera_id {included: bool, reason, date, source: "leave-one-out 5.6.3"} (user 2026-12-10). Block 4.1 reads it.
 4. **Depth / 5. Export:** see section G. Key rules (2026-12-09):
    - **Recording** (after the recorder changes):
-     - `<camera_id>.yuv` (raw I420) + `<camera_id>.csv` (frame_idx, ntp_timestamp, mean_luma, repeated);
-     - `snapshots.csv` (row, reference_ntp, aligner_enabled, dropped_before, per camera ntp/residual/repeated);
-     - `recording.json` (per camera_id: resolution, flip, eye, fingerprint, files; the reference camera; aligner offsets and delays);
+     - `<camera_id>.yuv` (raw I420) + `<camera_id>.csv` (frame_idx, ntp_timestamp, mean_luma, repeated_missing, repeated_same_frame);
+     - `snapshots.csv` (row, reference_ntp, aligner_enabled, dropped_before, per camera ntp/residual/repeated_missing/repeated_same_frame);
+     - `recording.json` (per camera_id: resolution, flip, eye, fingerprint, files; `time_reference_camera_id` = the aligner's time reference, null when alignment is off — NOT the rig's space reference; aligner offsets and delays);
      - recording starts only once all cameras are live; a missing frame repeats the last one, flagged;
      - the recorder writes NO T01.json.
    - **Depth:** `<recording>/depth/<camera_id>.npy` metres at the model grid + `_valid.npy` + `depth_fit.json` + `timeline.json` + `calibration_rig.json`.
@@ -164,7 +173,7 @@ Old name → new name (2026-12-10): `calibration_sessions/` → `pose_calibratio
      - `export.json`.
    - The rig's cx, cy are ALREADY in the i+0.5 convention: never add 0.5 again at export (TMIV also uses centre i+0.5).
    - TMIV ignores `Depthmap` / `Background`. Texture-only mode is an encoder-config switch (`haveGeometryVideo`), not a camera field.
-   - **RePer360** (Matterport checkpoint): the output is a sigmoid in [0, 1], so metres = 10·output (verified in code: dpt.py never applies max_depth at inference; train/validate multiply by 10). It saturates at 10 m: cut on the RAW value (raw ≥ 0.95, i.e. ×10 ≥ 9.5 m → invalid) BEFORE any scale fit, because the fitted scale (~0.8–0.9) moves the ceiling.
+   - **DAP – Depth Any Panoramas** (replaces RePer360, user 2026-12-10): thin runner `model_runners/run_dap.py` (cwd = DAP repo root) on a flat PNG folder of prepared 2:1 ERP images, 1024×512. The runner resizes to exactly 1024×512 (INTER_CUBIC; a no-op when the preparer already did it) and normalises RGB/255 + ImageNet mean/std (the repo's training/eval path; `test/infer.py` skips the normalisation and reads ~6–8 % short). Output `<stem>_dap_raw.npy` float32 (512, 1024), sigmoid raw 0..1; **metres = 100·raw, RADIAL** (verified 2026-12-10: the floor is flat to ~1 cm when read as radial). No 10 m cap, so no raw cut. DAP's `pred_mask` is not used (it flags 0 % indoors, even on black pixels): validity comes only from our masks. (History: RePer360 ×10 saturated at 10 m and needed a raw ≥ 0.95 cut; superseded.)
    - **Video Depth Anything:** thin runner on a PNG folder → npz key `depths` (fp16, vitl, input_size 392), planar.
 
 ### PROHIBITED — flag these whenever seen in code, files or proposals
@@ -176,11 +185,12 @@ Old name → new name (2026-12-10): `calibration_sessions/` → `pose_calibratio
 - Giving any model or TMIV an upside-down image. The `flip` setting only works for RTSP, not NDI.
 - Using pixels from the Suometry's black pole band, the tripod/base, the Ottica timestamp or ceiling areas without the valid mask / reliability weighting.
 - Treating the Suometry stereo frame as one image: crop ONE eye (top/bottom half; the flip swaps the halves). Each eye is a full-sphere 2:1 equirect stored at half height.
-- Running our own code inside the model envs, or loading models in the app's Python 3.14 env. **Accepted exception (user 2026-12-10):** one thin runner script per model, `model_runners/run_reper360.py` and `model_runners/run_video_depth_anything.py`. They only call the model repo's own inference function on a PNG folder and save the npz/npy. No app logic, no imports from our app packages.
+- Running our own code inside the model envs, or loading models in the app's Python 3.14 env. **Accepted exception (user 2026-12-10):** one thin runner script per model, `model_runners/run_dap.py` and `model_runners/run_video_depth_anything.py`. They only call the model repo's own inference function on a PNG folder and save the npz/npy. No app logic, no imports from our app packages.
 - Picking 3D points from a filtered or downsampled cloud as the source of truth. Picks come from unfiltered depth + pose.
 - Using a calibration on a recording whose camera moved, or whose resolution or preparation fingerprint differs from the rig, WITHOUT a warning (the app warns and records it, never blocks: section 1 rule 4).
 - Encoding only the `_tex_c` atlases when depth is sent (the `_geo_c` atlases are needed too); feeding VVenC 10-bit atlases without `--format yuv420_10`; mux test point = RP0 (input = output path).
 - Reading a recording's .yuv without checking size == frames·w·h·1.5 (the colleague's branch wrote every frame twice).
+- Feeding DAP any input size other than 1024×512, or without the ImageNet normalisation (both change the metric scale: 2048×1024 reads 15–20 % short, no normalisation 6–8 % short).
 - Implementing anything without the user's explicit permission (section 1).
 
 
@@ -189,7 +199,7 @@ Old name → new name (2026-12-10): `calibration_sessions/` → `pose_calibratio
 ## B. Pipeline decisions
 
 Decisions for the new pipeline (replaces the checkerboard extrinsics approach):
-- Blocks: Capture (live app screenshot) -> Estimate (PanoVGGT for panoramas, VGGT for perspective) -> Merge+scale (Umeyama on user-picked pairs, ICP, one global scale from all tape measurements, floor levelling) -> rig.json -> validation render -> Depth (RePer360 panos, metric Video Depth Anything perspectives, fitted to calibration depth) -> TMIV export.
+- Blocks: Capture (live app screenshot) -> Estimate (PanoVGGT for panoramas, VGGT for perspective) -> Merge+scale (Umeyama on user-picked pairs, ICP, one global scale from all tape measurements, floor levelling) -> rig.json -> validation render -> Depth (DAP panos, metric Video Depth Anything perspectives, fitted to calibration depth) -> TMIV export.
 - Point picking: **sequential** (panorama/reference first, then the Ottica group, same points same order). The user rejected side-by-side as too risky. The picking itself is 2D, in the camera images (see the "Picking" line below); the earlier Open3D-window picking is replaced.
 - Calibration and recording are kept separate (the user wants that for end users). If a camera moves, recalibrate.
 - Ottica lens distortion: the user checked it in the lab and judges it small but not zero, so the Ottica skips undistortion. The pipeline must stay modular, though: the lens-profile tool remains an optional per-camera block, because other cameras will need it. Every stage must apply the same per-camera "frame preparation" (eye crop, optional undistortion).
@@ -205,12 +215,12 @@ Decisions for the new pipeline (replaces the checkerboard extrinsics approach):
   - PanoVGGT anchors frame 0 = the first file in its input order, so poses from different runs must be compared by relative poses.
 - The Suometry sample shows the hidden pole as pure black (value 0), so the mask can be auto-detected.
 - Class design direction (user): a calibration workflow controller, an image preparation class, one model interface for PanoVGGT/VGGT, one class per block, math kept light (plain numpy functions, in the same style as views.py).
-- One machine (lab A4000 16 GB), so no separate app is needed. The models run in their own Python env as subprocesses (two depth envs: `reper360` py3.9 torch 2.7.1+cu128, `vda` py3.10 torch 2.1.1+cu121).
+- One machine (lab A4000 16 GB), so no separate app is needed. The models run in their own Python env as subprocesses (two depth envs: `dap` py3.12 torch 2.7.1+cu128, `vda` py3.10 torch 2.1.1+cu121; `reper360` py3.9 stays on disk unused).
 - The new pose calibration replaces `Synchronisation/calibration/`, but first MOVE what is reused: `views.py` → shared package; the checkerboard code (`pattern.py` + the intrinsic part of `parameter_engine`) → `intrinsics/`. Only then delete the old package (and the old `CalibrationWindow` / `ParameterFindingEngine`).
 
 - Decisions 2026-12-10 (user):
   - the Suometry include/exclude choice goes in `rig_camera_choices.json` next to rig.json (per camera_id: included, reason, date, source = leave-one-out 5.6.3). rig.json is not touched after block 3; block 4.1 reads the choices file;
-  - thin runner scripts (`model_runners/run_reper360.py`, `model_runners/run_video_depth_anything.py`) are an accepted exception to "no own code in model envs": one small script per model, no app logic. VDA = thin runner on a PNG folder → npz key `depths` (fp16, vitl, input_size 392);
+  - thin runner scripts (`model_runners/run_dap.py` (RePer360's runner until 2026-12-10), `model_runners/run_video_depth_anything.py`) are an accepted exception to "no own code in model envs": one small script per model, no app logic. VDA = thin runner on a PNG folder → npz key `depths` (fp16, vitl, input_size 392);
   - the block-2 cross-camera agreement map is deferred: v1 passes None (weight 1);
   - git: see section 1 rule 3.
 
@@ -219,7 +229,7 @@ Decisions for the new pipeline (replaces the checkerboard extrinsics approach):
   - the recorder changes are allowed (start when all cameras are live, repeat the last frame flagged, files by camera_id + manifest, `snapshots.csv`);
   - block 5 writes a separate `tmiv_export/`, and the Encode button takes that folder;
   - recording errors → a warning when a recording is selected for encoding;
-  - RePer360 checkpoint = Matterport;
+  - ~~RePer360 checkpoint = Matterport~~ superseded 2026-12-10: panorama depth = DAP `model.pth` (section D);
   - use our duplicate-free RecordingWorker (8371f89);
   - the colleague's T01.json/encode chain are placeholders we may replace, reusing what exists.
 - Ottica stream resolution = 1280×720 (user confirmed 2026-12-09; '1218' was a typo). The blocks 1–3 VGGT crop must be recomputed (e.g. crop to 1268×720 → 518×294).
@@ -237,7 +247,7 @@ Decisions for the new pipeline (replaces the checkerboard extrinsics approach):
 
 Checked 2026-12-03 on the user's Windows 10 machine:
 - App Python is 3.14 (C:\Python314), PyQt5 5.15, OpenCV 5.0, numpy 2.5, torch 2.9 **CPU-only**. Python 3.11 is also installed (`py -3.11`) and conda is available.
-- Dev machine GPU: GTX 950, 2 GB (too small for the models). **Decided 2026-12-08: everything (app + models) runs on a dedicated lab computer with an RTX A6000 (48 GB).** **Corrected 2026-12-10: the lab GPU is an RTX A4000, 16 GB (Ampere), not an A6000.** Video Depth Anything Large at its default size won't fit; the E0 handoff has a trial order (smaller input_size, fp16, then vitb/vits). PanoVGGT/VGGT memory on 16 GB is unchecked too. Lab PC (checked 2026-12-10): Windows 11 Enterprise, 63.7 GB RAM, had Python 3.12 only; decided to install 3.14 there for the app. The repo ships NDIlib built for cp313 (`Synchronisation/NDIlib.cp313-win_amd64.pyd`): NDI on 3.14 must be checked. Depth-model envs (E0 done): `reper360` py3.9 torch 2.7.1+cu128, `vda` py3.10 torch 2.1.1+cu121.
+- Dev machine GPU: GTX 950, 2 GB (too small for the models). **Decided 2026-12-08: everything (app + models) runs on a dedicated lab computer with an RTX A6000 (48 GB).** **Corrected 2026-12-10: the lab GPU is an RTX A4000, 16 GB (Ampere), not an A6000.** Video Depth Anything Large at its default size won't fit; the E0 handoff has a trial order (smaller input_size, fp16, then vitb/vits). PanoVGGT/VGGT memory on 16 GB: not measured (user: they run fine). Lab PC (checked 2026-12-10): Windows 11 Enterprise, 63.7 GB RAM, had Python 3.12 only; decided to install 3.14 there for the app. The repo ships NDIlib built for cp313 (`Synchronisation/NDIlib.cp313-win_amd64.pyd`): NDI on 3.14 works via the PyPI `ndi-python` cp314 wheel (2026-12-10). Depth-model envs: `dap` py3.12 torch 2.7.1+cu128 (replaces `reper360`), `vda` py3.10 torch 2.1.1+cu121.
 - Model pins: VGGT torch 2.3.1 + numpy<2 (py>=3.10); PanoVGGT torch 2.5.0, py3.11, xformers; Video Depth Anything torch 2.1.1, numpy 1.24, xformers 0.0.23. They cannot live in the app's 3.14 env, so the models run in separate env(s) via subprocess/files.
 - Working installs already exist (from another chat's handoff, at C:\Users\Ahnthony\Desktop\AAAPOINTCLOUDS\Info\Handof):
   - PanoVGGT + `panovggt_api` wrapper: torch 2.5.1+cu124. CLI: `python -m panovggt_api --checkpoint ... --images/--input ... --output ... [--masks]`. Writes result.npz (depth, camera_poses c2w with frame 0 = identity, names, masks).
@@ -254,7 +264,7 @@ Checked 2026-12-03 on the user's Windows 10 machine:
 
 ## D. Model environments and E0 results
 
-**The sendable version (with the must-NOT rules, the thin-runner risk and tests R1–R8 / P1–P4) is C:\Users\Ahnthony\Desktop\AAAPOINTCLOUDS\Info\Handof\DepthModels_E0_handoff.md (2026-12-10). It takes precedence over this summary.** Written 2026-12-10 so a separate chat can do E0 and come back correct. Neither model has been run yet. Related: section G, section C, section E.
+**The sendable version (with the must-NOT rules, the thin-runner risk and tests R1–R8 / P1–P4) is C:\Users\Ahnthony\Desktop\AAAPOINTCLOUDS\Info\Handof\DepthModels_E0_handoff.md (2026-12-10). It takes precedence over this summary.** Written 2026-12-10 so a separate chat can do E0 and come back correct (E0 is done, results below). Related: section G, section C, section E.
 
 ### Multiple Python versions: not a problem in itself
 Each model gets its own env and interpreter. The app (Python 3.14, numpy 2.5) only launches commands and exchanges FILES: PNG in, .npy/.npz float32 out. numpy-1.x .npy/.npz files load in numpy 2 as long as nothing is pickled (never use allow_pickle).
@@ -264,12 +274,19 @@ The real constraints:
 - run the models one at a time on the A4000 (16 GB: see the handoff section 5b);
 - on Windows a conda env must be either "activated" or called via `conda run -n <env> --no-capture-output python ...` (or env\python.exe with `<env>\Library\bin` prepended to PATH), otherwise DLLs can fail to load. Record which way works.
 
-### Chosen: TWO separate conda envs (a shared one conflicts): `reper360` py3.9 torch 2.7.1+cu128, `vda` py3.10 torch 2.1.1+cu121
-- RePer360 pins torch 2.7.1 / numpy 1.26.4; VDA pins torch 2.1.1 / numpy 1.24 / xformers 0.0.23.
-- (Not used: the shortcut of running RePer360 in the vggt_test .venv.)
+### Chosen: one conda env per depth model (a shared one conflicts): `dap` py3.12 torch 2.7.1+cu128 (panoramas, 2026-12-10), `vda` py3.10 torch 2.1.1+cu121. (`reper360` py3.9 was the E0 env, superseded.)
+- DAP: torch 2.7.1+cu128 + torchmetrics + DINOv3's requirements (ftfy omegaconf regex scikit-learn submitit termcolor); VDA pins torch 2.1.1 / numpy 1.24 / xformers 0.0.23.
 - Never install into conda base or into the app's Python 3.14.
 
-### RePer360 (panoramas)
+### DAP — Depth Any Panoramas (panoramas, decided 2026-12-10)
+- Repo `Travail_PFE\Model\DAP` (github.com/Insta360-Research-Team/DAP, commit 595492d). Weights `Travail_PFE\Model\DAP_weights\model.pth` (HF Insta360-Research/DAP-weights, 1.46 GB, sha256 247f3375…7bc7d3). CC BY-NC 4.0 (fine for a school project, note it).
+- Env `dap`: see above. cwd MUST be the repo root (relative DINOv3 path). Checkpoint: 0 missing keys (the runner fails if any are missing).
+- Command: `python run_dap.py --frames-dir <flat PNG dir> --output-dir <dir> --checkpoint <model.pth> --input-height 512 --fp16`.
+- Reads only `*.png` directly in the folder (subfolders ignored, no crash), checks 2:1, prints the free GPU memory at start and a `WARNING: peak reserved GPU memory …` line if the peak exceeds it.
+- Output per image `<stem>_dap_raw.npy` float32 (512, 1024), raw 0..1, metres = 100·raw, radial. pred_mask not saved or used.
+- fp16: 0.12 s/frame, 3.3 GB peak reserved; fp32 0.30 s/frame, 2.5 GB; fp16 vs fp32 median 0.1–0.25 %, worst pixel 0.9 %.
+
+### RePer360 (panoramas) — SUPERSEDED 2026-12-10 by DAP; history only, not part of the design
 - Code: a local copy at Documents/Ecole/A2026/PFE/Other/RePer360 (no checkpoint).
 - Python 3.9 (README: `conda create -n reper360 python=3.9`). 3.10 is also fine for torch 2.7.1.
 - Install: FIRST the CUDA build of torch, `pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu126` (or cu128). Plain `pip install -r requirements.txt` on Windows gives a CPU-only torch. THEN the requirements: numpy==1.26.4, opencv-python==4.9.0.80, matplotlib==3.8.4, einops, pillow, tensorboard. xformers is optional (try/except fallback in dinov2_layers); skip it.
@@ -322,19 +339,27 @@ Also: the lab machine OS (Windows or Linux; never checked) and its Python/conda.
 - Envs: `reper360` (py3.9, torch 2.7.1+cu128) and `vda` (py3.10, torch 2.1.1+cu121, **setuptools<81** needed by imageio-ffmpeg). Both `conda run` and python.exe+PATH work.
 - RePer360: passes; 2.8 GB GPU; ~0.87 s/frame incl. preview png writes; output max 0.90–0.975 on the 3 Insta stills (9–9.75 m: close to the 10 m saturation). A subfolder in the input folder crashes it after partial output.
 - VDA: **vitl / fp16 / input_size 392** is the only vitl config that fits (10 GB allocated, 13.5 GB with the desktop). 0.155 s/frame; 900 frames ≈ 5 min wall, 13 GB RAM. Thin runner exists on the lab PC (PFE025\model_runners\, untracked), bit-identical to the official CLI, deterministic, no seam jumps.
-- **Windows CUDA sysmem fallback hides OOM**: too-big configs run 12–25× slower instead of failing. The runner warns when max_memory_allocated > VRAM; the adapter must treat that warning as a failure/warning.
+- **Windows CUDA sysmem fallback hides OOM**: too-big configs run 12–25× slower instead of failing. The runners (VDA and DAP) print `WARNING: peak reserved GPU memory …` when the peak reserved memory exceeds the free GPU memory measured at start; the adapter must treat that line as a warning (recorded in the step report).
 - Tape/room check (room ≈ 8.03 × 11.78 m): RePer360 ×10 OVERestimates ≈ +12..+24%; VDA UNDERestimates ≈ −14..−18%. Both inside ±25% → per-camera scale fit is essential; expected scales ≈ 0.8–0.9 (RePer360) and ≈ 1.15–1.2 (VDA). Because RePer360 overestimates, its 10 m ceiling is reached at ≈ 8–9 m real distance: cut raw ≥ 0.95 (×10 ≥ 9.5 m) BEFORE scaling. The scale warning range is widened to [0.7, 1.4] (spec 4.7) so these expected scales don't warn every time.
 - images\Insta_3.png (captured 2026-12-09) has its bottom third black; the 2026-12-04 recording of Insta_3 does not. Check that camera/still before using it.
 - **Final (2026-12-10): BOTH models get thin runners** (the accepted exception, see section A), on the lab PC in PFE025\model_runners\ (untracked): `run_reper360.py` (fp16 = 0.52 s/frame, median 0.04% from run.py; fp32 bit-identical) and `run_video_depth_anything.py`. RePer360's 10 m ceiling is hit in practice (a far wall at ~10.5 m). PanoVGGT/VGGT ran on the lab PC at least once (user). The full report for the main chat is in the side-session notes: E0-results-summary.md.
+- **Superseded for the panoramas 2026-12-10:** the RePer360 lines above (expected scale 0.8–0.9, raw ≥ 0.95 cut, 10 m ceiling, `run_reper360.py`) no longer apply; DAP replaces RePer360 (see "DAP results" below). The memory check in both runners now compares peak RESERVED memory with the free memory at start.
 
-### Panorama depth alternatives (web research 2026-12-10, not tested; reported by a helper, not independently verified)
-- **DAP – Depth Any Panoramas** (Insta360 Research, CVPR'26): ERP-native, metric, 100 m head (no 10 m cap), ~0.10 s and ~3.7 GB at 1024×512, Py3.12 / torch 2.7.1, CC BY-NC 4.0. github.com/Insta360-Research-Team/DAP. First candidate to test against RePer360 on the 3 Insta stills + tape measurements. **To be tested on the lab PC first**; the design keeps RePer360 until then. Check the output units (×100?).
+### Panorama depth alternatives (web research 2026-12-10; DAP since tested and adopted, the others not tested)
+- **DAP – Depth Any Panoramas** (Insta360 Research, CVPR'26): ERP-native, metric, 100 m head (no 10 m cap), Py3.12 / torch 2.7.1, CC BY-NC 4.0. github.com/Insta360-Research-Team/DAP. → TESTED and ADOPTED 2026-12-10, see "DAP results" below (×100 confirmed).
 - PaGeR-metric-depth (ETH): most accurate indoors on paper, but 10–13 GB VRAM and Linux-only testing.
 - DepthAnyCamera: light (MIT), but older torch 1.13 with custom ops.
 - No released metric panoramic VIDEO depth model was found.
 
-### DAP fit check (2026-12-10, code read, nothing run): FITS WITH CAVEATS — lab chat must TEST before any design change
-- I/O: RGB/255 (no ImageNet norm), no mask or intrinsics; H, W multiples of 16; resize to 512×1024 (trained size; also try 1024×2048, never native 3840×1920). Output = sigmoid 0..1, **metres = raw×100, RADIAL** (depth2point uses unit rays), same size as input. `pred_mask` (validity) exists but the scripts don't save it: the runner must export it.
+### DAP results (lab PC 2026-12-10, full report `AAAPOINTCLOUDS\E0_tests\dap\DAP_test_report.md`) → ADOPTED
+- (a) Install OK, 0 missing keys. (b) 1024×512 fp16: 0.12 s/frame, 3.3 GB; 2048×1024 is slower AND shrinks all depths 15–20 %, so the input stays 1024×512.
+- (c) Tape (each Insta to its walls + camera heights): mean error 6.7 % before scaling; per-camera scales ×0.99/×1.11/×1.07; after the scale rms 5.2 %, worst 10.9 % (RePer360: 10.7 % / 25.4 %). Far wall 10.71 m: −7.7 % after scale (mild compression, not a cap). Camera height under-read −2.5..−11 % (RePer360 was better on height alone). The result holds for every wall band tried in the test (−20..+20° to −4..−1°).
+- (d) pred_mask flags 0 % indoors, even on black pixels → not used. (e) A black band changes depth elsewhere by 1–5 % (RePer360 10–35 %). (f) Radial confirmed (floor rms 0.5–1.2 cm): passes to TMIV unchanged. (g) Straight walls, wall noise 7.5–9 cm (RePer360 12–14 cm).
+- **I/O correction:** RGB/255 + ImageNet mean/std. The old "no ImageNet norm" below came from test/infer.py and reads 6–8 % short.
+- Switch rule met; the hybrid idea (RePer360 < 8 m) is dropped: DAP is also better at short range.
+
+### DAP fit check (2026-12-10, code read before the test; superseded by "DAP results" above)
+- I/O: RGB/255 (no ImageNet norm: WRONG, see above), no mask or intrinsics; H, W multiples of 16; resize to 512×1024 (trained size; also try 1024×2048, never native 3840×1920). Output = sigmoid 0..1, **metres = raw×100, RADIAL** (depth2point uses unit rays), same size as input. `pred_mask` (validity) exists but the scripts don't save it (not needed: it flags nothing indoors).
 - No 10/20/50/100 m selector in the released code (single mask head). "--vis 10m" only changes the PNG.
 - Env: py3.12, torch 2.7.1/torchvision 0.22.1, no xformers; the runner's cwd = repo root (hard-coded relative dinov3 path); `load_state_dict(strict=False)` → check that no keys are missing. Weights `Insta360-Research/DAP-weights/model.pth` 1.46 GB, CC BY-NC 4.0. Speed/VRAM unknown.
 - Caveats: weak indoors by the authors' own admission (issue #10); black pole band unhandled (#7); 0–13 m uses ~13% of the output range.
@@ -361,7 +386,7 @@ Scope: the intrinsics tool (block 0), pose calibration (blocks 1–3), the recor
 2. **Logic is Qt-free.** Qt only draws windows and runs steps in a thread.
 3. **A class only for state or file ownership.** Maths stays as plain functions.
 4. **Validations warn and are recorded; they never block.**
-5. **Models and TMIV tools run as external commands through one runner.** No app code runs in their environments. **Accepted exception (user 2026-12-10):** one thin runner script per depth model, `model_runners/run_reper360.py` and `model_runners/run_video_depth_anything.py`: it only calls the model repo's own inference function on a PNG folder and saves the npz/npy. No app logic, no imports from our packages.
+5. **Models and TMIV tools run as external commands through one runner.** No app code runs in their environments. **Accepted exception (user 2026-12-10):** one thin runner script per depth model, `model_runners/run_dap.py` and `model_runners/run_video_depth_anything.py`: it only calls the model repo's own inference function on a PNG folder and saves the npz/npy. No app logic, no imports from our packages.
 
 ### Changes vs earlier designs
 - "Calibration" already means TIME sync in this app (FlashCalibrator, calib_delay). Geometry calibration is therefore named **pose calibration**:
@@ -390,19 +415,20 @@ Scope: the intrinsics tool (block 0), pose calibration (blocks 1–3), the recor
 | step_folder.py | `StepFolder` | Protocol | `open(path)` (classmethod), `completed_steps()`, `archive_outputs_after(step_id)`. Implemented by `PoseCalibrationSessionFolder`, `DepthFolder`, `TmivExportFolder` |
 | camera_settings.py | `CameraSettings` | dataclass | One camera from config.json: id, name, model, protocol, projection, resolution, flip, stereo_eye, lat range, ndi_bandwidth, lens_profile_path, static_mask_path. `preparation_fingerprint()` |
 | | `load_camera_settings(config)` | function | → `dict[camera_id, CameraSettings]` |
-| image_preparation.py | `CameraImagePreparer` | class | `prepare(frame_bgr, target)` → `PreparedImage`: eye crop, flip check, pole/timestamp/static masks, undistortion, model crop/resize |
+| image_preparation.py | `CameraImagePreparer` | class | `prepare(frame_bgr, target)` → `PreparedImage`: eye crop, flip check, pole/timestamp/static masks, black (value-0) region mask on ERP cameras, undistortion, model crop/resize |
+| | `read_colour_image(path)` | function | np.fromfile + cv2.imdecode (rule 8); used everywhere instead of cv2.imread |
 | | `PreparationTarget`, `PreparedImage`, `ImagePreparationRecord` | dataclasses | target = full resolution or a model input; image + valid mask + record (eye rows, crop box, scales) |
 | | `load_static_mask(settings)` / `save_static_mask(settings, mask)` | functions | `static_masks/<camera_id>.png` (source resolution, white = valid; user-painted once, optional) |
 | geometry.py | functions | — | umeyama_sim3, `unproject_erp(pixel_centres, width, height, lat_range)` (replaces using `views.erp_pixels_to_rays`, which only does ±90°), unproject_perspective, fit_plane_ransac, metric_scale_from_measurements, rotation_fit_from_rays, model_intrinsics_to_full_resolution, … |
-| views.py | (existing, MOVED from calibration/) | — | `erp_pixels_to_rays` (±90° only), ViewRenderer |
+| views.py | (existing, MOVED from calibration/ to `shared/views.py`, done 2026-12-10) | — | `erp_pixels_to_rays` (±90° only), ViewRenderer |
 | camera_rig.py | `CameraRig`, `CameraRigEntry`, `DepthReference` | dataclasses | rig.json: `load`, `save`, `entry(camera_id)`. Not modified after block 3 |
 | | `RigCameraChoices`, `CameraChoice` | dataclasses | `rig_camera_choices.json` next to rig.json (Suometry include/exclude from 5.6.3): `load(rig_path)`, `save(rig_path)`, `is_included(camera_id)` |
 | external_tool_runner.py | `ExternalToolRunner` | class | `run(command, working_folder, on_output_line, extra_environment)` → exit code; `cancel()`. Used by all model adapters and the TMIV pipeline |
 | models/model_environment.py | `ModelEnvironmentSettings` | dataclass | Per model (config.json `model_environments`): env python or conda env, repo folder, checkpoint |
-| | `check_model_environment(settings, runner)` | function | → `EnvironmentCheckResult` (torch, CUDA, GPU memory, checkpoint present) |
+| | `check_model_environment(settings)` | function | → `EnvironmentCheckResult`: file checks only, nothing is launched (env python.exe, repo folder, checkpoint, runner script exist). Simplified 2026-12-10 (user): the runners already report GPU memory and missing checkpoints |
 | models/model_adapters.py | `ModelAdapter` | base class | `__init__(environment)`, `output_type`, `depth_kind`, `preparation_target()`, `write_inputs(images, names, folder)`, `build_command(input_folder, output_folder)`, `working_folder()`, `read_outputs(output_folder, names)` |
 | | `PanoVGGTAdapter`, `VGGTAdapter` | subclasses | `read_outputs` → `SceneReconstructionResult` (poses c2w, depth, confidence, intrinsics, names) |
-| | `RePer360Adapter`, `VideoDepthAnythingAdapter` | subclasses | `read_outputs` → `DepthPrediction` (RePer360 raw ×10 with the raw ≥ 0.95 cut, radial; VDA planar). Commands call the thin runners |
+| | `DepthAnyPanoramasAdapter`, `VideoDepthAnythingAdapter` | subclasses | `read_outputs` → `DepthPrediction` (DAP raw ×100, radial, no raw cut; VDA planar). Commands call the thin runners |
 | workflow/workflow_controller.py | `WorkflowController`, `WorkflowStep`, `StepState` | class + dataclass + enum | The ordered steps and their state (locked/available/running/completed/stale), redo, cancel, discard. Locked only when an INPUT FILE is missing, never because of a warning |
 | workflow/step_runner_thread.py | `StepRunnerThread` | QThread | Runs one job with a `ProgressReporter` that emits progress(int, str) and log(str); finished_with(result), failed(str) |
 
@@ -410,7 +436,7 @@ Scope: the intrinsics tool (block 0), pose calibration (blocks 1–3), the recor
 | Name | Kind | Responsibility |
 |---|---|---|
 | `CameraIntrinsicsProfile` | dataclass | lens_profiles/<camera_id>.json: fx, fy, cx, cy (i+0.5), distortion, source |
-| `CheckerboardIntrinsicsCalibrator` | class | Collects checkerboard views (live or files) → profile; reuses the checkerboard code MOVED from calibration/ (pattern.py + intrinsic part of parameter_engine) |
+| `CheckerboardIntrinsicsCalibrator` | class | Collects checkerboard views (live or files) → profile; reuses the checkerboard code MOVED from calibration/ (pattern.py + intrinsic part of parameter_engine), now `intrinsics/checkerboard_pattern.py` + `intrinsics/checkerboard_detection.py` (2026-12-10) |
 | `IntrinsicsToolWindow` | Qt | Live stream picker, capture, manual entry, sanity checks, save |
 
 #### Blocks 1–3 — pose calibration (pose_calibration/)
@@ -447,7 +473,7 @@ Scope: the intrinsics tool (block 0), pose calibration (blocks 1–3), the recor
 | `build_reference_depth(entry, target_grid_record, agreement_weight, floor_z)` | function | 4.6 → `ReferenceDepth` |
 | `find_static_pixels(frame_gray, background_gray, valid, depth_window, weight)`, `fit_depth_scale(...)` | functions | 4.7 → `DepthScaleFit` (with `apply(pred)` → metres) |
 | `build_background_texture(luma_frames)`, `build_background_depth(...)` | functions | 4.8 steps 1–3 → luma median; `StaticBackground` |
-| `DepthStabilizer` | class | 4.8 steps 4–6 (state over time): `__init__(global_fit, background, median_moving_pixels, saturation_m)`, `stabilize(predicted, frame_gray, valid)` |
+| `DepthStabilizer` | class | 4.8 steps 4–6 (state over time): `__init__(global_fit, background, median_moving_pixels)`, `stabilize(predicted, frame_gray, valid)` |
 | `cross_reproject(...)`, `depth_precision_table(near)` | functions | 4.9 report |
 | `DepthFolder` | class (StepFolder) | depth/: raw + final depth arrays (.npy via `np.lib.format.open_memmap`), model records, raw input hashes, timeline, depth_fit.json, rig copy + choices copy; `load_rig()`, `load_timeline()`, `model_record(camera_id)` |
 | `RecordingDepthStep` | class | Orchestrator: `validate()`, `build_timeline()`, `check_cameras_not_moved()`, `estimate_depth(camera_id, progress)` (resume by input hash), `fit_and_stabilize(camera_id, progress)`, `write_report()`, `run_all(progress)` |
@@ -603,7 +629,7 @@ class PreparationTarget:
     kind: str                                  # "full_resolution" | "model_input"
     model_size: tuple[int, int] | None         # (W, H) of the model input
     crop_to_aspect: bool                       # crop symmetrically to the model's aspect (VGGT, VDA)
-    stretch_eye_to_2_1: bool                   # Suometry for RePer360 / PanoVGGT
+    stretch_eye_to_2_1: bool                   # Suometry for DAP / PanoVGGT
 FULL_RESOLUTION = PreparationTarget("full_resolution", None, False, False)
 @dataclass
 class ImagePreparationRecord:
@@ -681,15 +707,15 @@ class ExternalToolRunner:
 # models/model_environment.py
 @dataclass
 class ModelEnvironmentSettings:
-    model_name: str              # "panovggt" | "vggt" | "reper360" | "video_depth_anything"
+    model_name: str              # "panovggt" | "vggt" | "dap" | "video_depth_anything"
     python_executable: Path      # the env's python.exe (or conda_env_name + "conda run")
     conda_env_name: str | None
     repository_folder: Path; checkpoint_path: Path
-    def command_prefix(self) -> list[str]: ...  # ["conda","run","-n",env,"--no-capture-output","python"] or [python_executable]
+    def command_prefix(self) -> list[str]: ...  # [python_executable] — the env's python.exe directly, never "conda run" (it rejects multi-line -c and can buffer output); the env's DLL folder (Library\bin) is added to PATH
 @dataclass
 class EnvironmentCheckResult:
-    ok: bool; torch_version: str; cuda_available: bool; gpu_name: str; gpu_memory_gb: float; messages: list[str]
-def check_model_environment(settings: ModelEnvironmentSettings, runner: ExternalToolRunner) -> EnvironmentCheckResult: ...
+    ok: bool; messages: list[str]                 # one message per missing file
+def check_model_environment(settings: ModelEnvironmentSettings) -> EnvironmentCheckResult: ...   # file checks only, launches nothing
 
 # models/model_adapters.py
 @dataclass
@@ -699,9 +725,9 @@ class SceneReconstructionResult:
     confidence: np.ndarray | None; intrinsics_model: np.ndarray | None   # (S, 3, 3), model pixels, converted to i+0.5
 @dataclass
 class DepthPrediction:
-    frame_names: list[str]; depth_metres: np.ndarray     # (S, H, W) float32; NaN where the raw saturation cut applies
+    frame_names: list[str]; depth_metres: np.ndarray     # (S, H, W) float32 metres before the scale fit; NaN only where the runner output is non-finite
     depth_kind: str; output_type: str
-    warnings: list[str]                                  # e.g. "max_memory_allocated > VRAM" from the runner
+    warnings: list[str]                                  # e.g. the runner's "WARNING: peak reserved GPU memory …" line (sysmem spill)
 class ModelAdapter:
     output_type: str            # "metric_depth" | "depth_up_to_scale" | "affine_disparity" | "pose_and_depth"
     depth_kind: str             # "radial" | "planar"
@@ -709,16 +735,18 @@ class ModelAdapter:
     def preparation_target(self) -> PreparationTarget: ...
     def write_inputs(self, images: list[PreparedImage], names: list[str], input_folder: Path) -> None: ...  # PNG folder, images only
     def build_command(self, input_folder: Path, output_folder: Path) -> list[str]: ...
-    def working_folder(self) -> Path: ...                # ★ VDA loads ./checkpoints relative to cwd
+    def working_folder(self) -> Path: ...                # ★ VDA (./checkpoints) and DAP (relative DINOv3 path) need cwd = repo root
+    is_video_model: bool                                 # True: temporal model (VDA, whole clip per call); False: single-image (DAP)
     def read_outputs(self, output_folder: Path, names: list[str]) -> SceneReconstructionResult | DepthPrediction: ...
 class PanoVGGTAdapter(ModelAdapter):                     # read_outputs → SceneReconstructionResult; radial
     output_type = "pose_and_depth"; depth_kind = "radial"
 class VGGTAdapter(ModelAdapter):                         # read_outputs → SceneReconstructionResult; planar
     output_type = "pose_and_depth"; depth_kind = "planar"
-class RePer360Adapter(ModelAdapter):                     # thin runner model_runners/run_reper360.py; ×10; raw ≥ 0.95 → NaN BEFORE scaling
-    output_type = "metric_depth"; depth_kind = "radial"; RAW_SATURATION = 0.95
+class DepthAnyPanoramasAdapter(ModelAdapter):            # thin runner model_runners/run_dap.py (cwd = DAP repo root); PNG 1024×512 → <stem>_dap_raw.npy; metres = 100·raw; no raw cut; pred_mask unused
+    output_type = "metric_depth"; depth_kind = "radial"; is_video_model = False; METRES_PER_RAW = 100.0; MODEL_INPUT_SIZE = (1024, 512)
+    # preparation_target() = PreparationTarget("model_input", (1024, 512), crop_to_aspect=False, stretch_eye_to_2_1=True); the preparer resizes with INTER_CUBIC (the tested path)
 class VideoDepthAnythingAdapter(ModelAdapter):           # thin runner model_runners/run_video_depth_anything.py; PNG folder → npz "depths"; vitl fp16 input_size 392
-    output_type = "metric_depth"; depth_kind = "planar"
+    output_type = "metric_depth"; depth_kind = "planar"; is_video_model = True
 
 # workflow/
 class StepState(Enum): LOCKED, AVAILABLE, RUNNING, COMPLETED, STALE
@@ -864,7 +892,8 @@ class RecordedCameraInfo:                          # spec R5, per camera
 @dataclass
 class RecordingManifest:                           # recording.json, spec R5
     format_version: int; start_time: str; stop_time: str
-    snapshot_count: int; dropped_total: int; reference_camera_id: CameraId
+    snapshot_count: int; dropped_total: int
+    time_reference_camera_id: CameraId | None     # the aligner's time reference (its first camera); None when alignment is off. Not the rig's space reference
     aligner_offsets: list[dict]                    # at start and at each recalibration: {time, offsets, delays}
     cameras: dict[CameraId, RecordedCameraInfo]
 class RecordingFileWriter:
@@ -882,9 +911,15 @@ class RawI420Video:
 @dataclass
 class SnapshotLogRow:
     row: int; reference_ntp: float; aligner_enabled: bool; dropped_before: int
-    camera_ntp: dict[CameraId, float]; residual_ms: dict[CameraId, float]; repeated: dict[CameraId, bool]
+    camera_ntp: dict[CameraId, float]; residual_ms: dict[CameraId, float]
+    repeated_missing: dict[CameraId, bool]; repeated_same_frame: dict[CameraId, bool]
 @dataclass
-class CameraLogRow: frame_idx: int; ntp_timestamp: float; mean_luma: float; repeated: bool
+class CameraLogRow:
+    frame_idx: int; ntp_timestamp: float; mean_luma: float
+    repeated_missing: bool        # no frame from this camera for the snapshot: its last frame was written again
+    repeated_same_frame: bool     # the aligner handed over the same frame as the previous row (camera slower than the snapshot rate)
+    @property
+    def repeated(self) -> bool: ...   # either reason; block 4 skips inference on both
 @dataclass
 class RecordingIssue: camera_id: CameraId | None; message: str; excludes_camera: bool
 class RecordingFolder:
@@ -951,8 +986,7 @@ def build_background_depth(predicted_frames: Sequence[np.ndarray], fit: DepthSca
                            valid: np.ndarray, reference: ReferenceDepth) -> StaticBackground: ...  # median of fit.apply(pred) over static ticks; never-static → reference
 class DepthStabilizer:
     def __init__(self, global_fit: DepthScaleFit, background: StaticBackground,
-                 median_moving_pixels: bool,          # 3-tick median on moving pixels (RePer360)
-                 saturation_m: float | None): ...     # informational; the raw cut is already applied by the adapter
+                 median_moving_pixels: bool): ...     # 3-tick median on moving pixels (single-image models: DAP)
     def stabilize(self, predicted: np.ndarray, frame_gray: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]: ...  # uses global_fit.apply
 def cross_reproject(source: CameraRigEntry, target: CameraRigEntry, source_depth: np.ndarray,
                     source_image: np.ndarray, target_image: np.ndarray) -> dict: ...
@@ -1060,7 +1094,7 @@ estimation = PoseDepthEstimationStep(session, settings,
                 {"panorama": PanoVGGTAdapter(envs["panovggt"]), "ottica": VGGTAdapter(envs["vggt"])}, runner)
 controller.run("estimate", lambda p: [estimation.estimate_group(g, p) for g in ("panorama", "ottica")])
     # inside estimate_group:
-    #   prepared = [CameraImagePreparer(settings[id], load_static_mask(settings[id]), profile).prepare(cv2.imread(path), adapter.preparation_target()) for id in group]
+    #   prepared = [CameraImagePreparer(settings[id], load_static_mask(settings[id]), profile).prepare(read_colour_image(path), adapter.preparation_target())   # np.fromfile + cv2.imdecode (rule 8) for id in group]
     #   adapter.write_inputs(prepared, ids, in_dir)
     #   runner.run(adapter.build_command(in_dir, out_dir), adapter.working_folder(), on_output_line=p.log)
     #   result = adapter.read_outputs(out_dir, ids)          → SceneReconstructionResult
@@ -1094,11 +1128,11 @@ issues = recording.find_issues(settings) + check_recording_against_rig(recording
 choices = RigCameraChoices.load(rig_path)                                                # Suometry default from 5.6.3
 job = DepthJobSettings(clip_start_s=5.0, clip_end_s=35.0,
                        camera_ids=[c for c in recording.camera_ids() if choices.is_included(c)])   # user can override (warning)
-estimate = estimate_disk_and_time(recording, rig, job, seconds_per_frame={"reper360": 0.52, "video_depth_anything": 0.155})
+estimate = estimate_disk_and_time(recording, rig, job, seconds_per_frame={"dap": 0.12, "video_depth_anything": 0.155})   # inference only; add PNG writes and one weight load per call
 envs = {name: ModelEnvironmentSettings(**cfg) for name, cfg in config["model_environments"].items()}
-for env in (envs["reper360"], envs["video_depth_anything"]):
-    check = check_model_environment(env, runner)        # shown on RecordingSelectionPage
-adapters = {cid: RePer360Adapter(envs["reper360"]) if rig.entry(cid).projection.startswith("equirect")
+for env in (envs["dap"], envs["video_depth_anything"]):
+    check = check_model_environment(env)                # file checks only; shown on RecordingSelectionPage
+adapters = {cid: DepthAnyPanoramasAdapter(envs["dap"]) if rig.entry(cid).projection.startswith("equirect")
                  else VideoDepthAnythingAdapter(envs["video_depth_anything"]) for cid in job.camera_ids}
 depth_folder = DepthFolder(recording.path)
 step = RecordingDepthStep(recording, rig, rig_path, depth_folder, settings, adapters, runner, job)
@@ -1106,17 +1140,17 @@ controller.run("depth", step.run_all)
     # run_all:
     #   depth_folder.save_rig_copy(rig_path)            (4.1.7)
     #   timeline = step.build_timeline()                 → RecordingTimeline.build_from(recording.read_snapshot_log(), job); depth_folder.save_timeline
-    #   step.check_cameras_not_moved()                   → still = preparer.prepare(cv2.imread(entry.calibration_still_path), adapter.preparation_target())
+    #   step.check_cameras_not_moved()                   → still = preparer.prepare(read_colour_image(entry.calibration_still_path), adapter.preparation_target())
     #                                                       frame = preparer.prepare(video.read_bgr(timeline.frame_index[cid][0]), adapter.preparation_target())
     #                                                       measure_camera_movement(still, frame, entry.projection)
     #   for cid in job.camera_ids:
     #     step.estimate_depth(cid):
     #        if depth_folder.raw_input_hash(cid) == hash(inputs): skip   (resume)
-    #        for chunk in chunks(timeline, cid, adapter):      # RePer360: ~200 frames; VDA: the whole clip (temporal windows)
+    #        for chunk in chunks(timeline, cid, adapter):      # DAP: any size, prefer large (each call reloads the 1.46 GB weights); VDA: the whole clip (temporal windows)
     #           frames = [preparer.prepare(video.read_bgr(i), adapter.preparation_target()) for i in unique_indices]
     #           depth_folder.save_model_record(cid, frames[0].record)
     #           adapter.write_inputs(frames, names, in_dir); runner.run(adapter.build_command(in_dir, out_dir), adapter.working_folder(), p.log)
-    #           prediction = adapter.read_outputs(out_dir, names); raw[chunk_ticks] = prediction.depth_metres (repeats copied; RePer360 cut already applied on raw)
+    #           prediction = adapter.read_outputs(out_dir, names); raw[chunk_ticks] = prediction.depth_metres (repeats copied)
     #        depth_folder.save_raw_input_hash(cid, hash(inputs))
     #     step.fit_and_stabilize(cid):
     #        reference = build_reference_depth(entry, depth_folder.model_record(cid), None, rig.floor_z)
@@ -1124,8 +1158,7 @@ controller.run("depth", step.run_all)
     #        samples = 50 non-repeated ticks; static = find_static_pixels(gray_t, luma_bg, valid, raw[t-2:t+3], reference.weight)
     #        fit = fit_depth_scale(raw[samples], reference, static, adapter.output_type)
     #        background = build_background_depth(raw[every 3rd tick], fit, static masks, luma_bg, valid, reference)
-    #        stabilizer = DepthStabilizer(fit, background, median_moving_pixels=isinstance(adapter, RePer360Adapter),
-    #                                     saturation_m=9.5 if isinstance(adapter, RePer360Adapter) else None)
+    #        stabilizer = DepthStabilizer(fit, background, median_moving_pixels=not adapter.is_video_model)
     #        for t in ticks: depth[t], valid[t] = stabilizer.stabilize(raw[t], gray_t, prepared_valid)
     #   step.write_report()                              → cross_reproject(...) on 5 ticks, depth_precision_table, warnings
 export = TmivExportFolder(recording.path)
@@ -1148,11 +1181,11 @@ pipeline = TmivEncodingPipeline(export, TmivToolPaths(**config["tmiv"]), runner)
 
 #### First check (★, 2026-12-10)
 1. **`CameraRigEntry.calibration_still_path` was missing.** Block 4 compares against the calibration still (4.3, 4.7) but had no path to it.
-2. **`ModelAdapter.working_folder()`:** VDA loads `./checkpoints/...` relative to the working folder, so commands must run from the repo root.
+2. **`ModelAdapter.working_folder()`:** VDA loads `./checkpoints/...` and DAP loads its DINOv3 code by a relative path, so commands must run from the repo root.
 3. **The `RecordingWorker` constructor changes** (it takes a writer). `MainWindow._on_record_toggle` builds the writer. (Full list of changed existing signatures: "Changes to existing code" above.)
-4. **VDA chunks must be the whole clip:** VDA's temporal consistency only holds inside one call. RePer360 can use any chunk size.
+4. **VDA chunks must be the whole clip:** VDA's temporal consistency only holds inside one call. DAP can use any chunk size (prefer large: the weights load once per call).
 5. **The background texture** reads the luma of the whole clip. Every 3rd tick keeps memory bounded (900 × 1280×720 bytes ≈ 0.8 GB at full rate).
-6. **VDA input — CLOSED (user 2026-12-10, decision #30):** the CLI only takes a video and writes a .ply per frame plus two mp4s. Decision: the thin runner `model_runners/run_video_depth_anything.py` on a PNG folder → npz key `depths` (vitl, fp16, input_size 392). RePer360 also uses a thin runner (`model_runners/run_reper360.py`). Both are the accepted exception to design rule 5.
+6. **VDA input — CLOSED (user 2026-12-10, decision #30):** the CLI only takes a video and writes a .ply per frame plus two mp4s. Decision: the thin runner `model_runners/run_video_depth_anything.py` on a PNG folder → npz key `depths` (vitl, fp16, input_size 392). DAP also uses a thin runner (`model_runners/run_dap.py`; RePer360's until 2026-12-10). Both are the accepted exception to design rule 5.
 
 #### Consistency review (revised 2026-12-10)
 - `ProgressReporter` defined (callable(pct, msg) + log(line)) and used everywhere instead of `ProgressCallback`/untyped `progress`.
@@ -1169,7 +1202,7 @@ pipeline = TmivEncodingPipeline(export, TmivToolPaths(**config["tmiv"]), runner)
 - Pixel conventions stated in every pixel signature; `geometry.unproject_erp(pixel_centres, width, height, lat_range)` instead of `views.erp_pixels_to_rays` (±90° only) for the Suometry.
 - `.npy` memmaps via `np.lib.format.open_memmap`.
 - Recorder: queue item `(snapshot, aligner_enabled)`; the writer computes the drop delta from `worker.dropped`.
-- Renames: `TmivExportStep.choose_range` → `choose_near_per_camera`; `DepthStabilizer.per_frame_model` → `median_moving_pixels` + `saturation_m`.
+- Renames: `TmivExportStep.choose_range` → `choose_near_per_camera`; `DepthStabilizer.per_frame_model` → `median_moving_pixels` + `saturation_m` (2026-12-10 later: `saturation_m` dropped with RePer360).
 - `StepFolder` interface for the session, depth and export folders (`PoseCalibrationSessionFolder.open` added).
 - Block 3: picks/measurements save+load, reference-cloud overlay, merged-cloud view, `level_from_floor_clicks`, `choose_origin_camera`.
 - `rig_camera_choices.json` read/write; resume by input hash (4.5); `estimate_disk_and_time` (4.1.6); `model_intrinsics_to_full_resolution` (2.5); static masks in `static_masks/<camera_id>.png` via `CameraSettings.static_mask_path`.
@@ -1426,7 +1459,7 @@ Per camera:
 
 ## G. Blocks 4-5 spec (recorder prerequisites, Depth, TMIV export)
 
-v3 was agreed 2026-12-09. v4 (2026-12-10) applies the user's feedback: lowest common fps, 4.3 reduced to a warning, validations never block, E0 env setup. Consistency pass 2026-12-10: E0 done (two envs), thin runners accepted, `rig_camera_choices.json`, agreement map deferred, RePer360 raw cut, scale warning range [0.7, 1.4]. Classes and signatures: section E. E0 details: section D. Related: section A, section H, section F, section 1, section 1 rule 4.
+v3 was agreed 2026-12-09. v4 (2026-12-10) applies the user's feedback: lowest common fps, 4.3 reduced to a warning, validations never block, E0 env setup. Consistency pass 2026-12-10: E0 done (two envs), thin runners accepted, `rig_camera_choices.json`, agreement map deferred, RePer360 raw cut, scale warning range [0.7, 1.4]. Later 2026-12-10: RePer360 replaced by DAP (no raw cut, expected scale ~1.0–1.1). Classes and signatures: section E. E0 details: section D. Related: section A, section H, section F, section 1, section 1 rule 4.
 
 ## Blocks 4–5: substeps v4 (2026-12-10; nothing built)
 
@@ -1440,13 +1473,13 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 
 ### R. Recorder prerequisites (the colleague's recorder)
 - R1. Write nothing until every enabled camera has delivered a frame.
-- R2. When a camera is missing from a snapshot, write its last frame again, with `repeated = 1` in its CSV. So row k = snapshot k for every camera.
-- R3. Files are named by camera id: `<camera_id>.yuv`, `<camera_id>.csv` (frame_idx, ntp_timestamp, mean_luma, repeated).
+- R2. When a camera is missing from a snapshot, write its last frame again, with `repeated_missing = 1` in its CSV. When the aligner hands over the same frame as the previous row (same ntp_timestamp), write it and set `repeated_same_frame = 1`. So row k = snapshot k for every camera. Two columns so a recording can tell "the stream struggled" from "the camera is just slower" (user 2026-12-10).
+- R3. Files are named by camera id: `<camera_id>.yuv`, `<camera_id>.csv` (frame_idx, ntp_timestamp, mean_luma, repeated_missing, repeated_same_frame).
 - R4. `snapshots.csv`, one row per written snapshot:
   - row, reference_ntp, aligner_enabled, dropped_before;
-  - per camera: ntp, residual_ms, repeated.
+  - per camera: ntp, residual_ms, repeated_missing, repeated_same_frame.
 - R5. `recording.json`, written at stop:
-  - format version, start and stop time, snapshot count, drops, reference camera id;
+  - format version, start and stop time, snapshot count, drops, `time_reference_camera_id` (the aligner's time reference, null when alignment is off);
   - aligner offsets and delays (at start and at each recalibration);
   - per camera: id, name, model, projection, resolution, flip, stereo_eye, ndi_bandwidth ("lowest" can lower the NDI resolution, config.py), settings fingerprint, files, frame count.
 - R6. Guards:
@@ -1457,13 +1490,13 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 - R8. The recorder writes no T01.json. Use our duplicate-free RecordingWorker.
 
 ### E0. Model environments (DONE on the lab PC 2026-12-10; details in section D)
-1. TWO envs were chosen (a shared one conflicts):
-   - `reper360`: py3.9, torch 2.7.1+cu128;
+1. One env per depth model (a shared one conflicts):
+   - `dap`: py3.12, torch 2.7.1+cu128 (replaces `reper360` py3.9, 2026-12-10);
    - `vda`: py3.10, torch 2.1.1+cu121 (setuptools<81).
-2. Checkpoints: `matterport_metric_depth.pth` (RePer360) and `metric_video_depth_anything_vitl.pth`.
-3. Both run through thin runners (`model_runners/run_reper360.py`, `model_runners/run_video_depth_anything.py`): RePer360 ~0.52 s/frame fp16, 2.8 GB; VDA vitl fp16 input_size 392, 0.155 s/frame, ~10 GB (the only vitl config that fits 16 GB).
-4. Record the env python paths, repo and checkpoint in config.json (`model_environments`), shared with PanoVGGT/VGGT.
-5. Candidate replacement for RePer360: DAP (Depth Any Panoramas, no 10 m cap). To be tested on the lab PC first, against RePer360 on the Insta stills + tape measurements; nothing changes in the design until then.
+2. Checkpoints: `DAP_weights\model.pth` (DAP) and `metric_video_depth_anything_vitl.pth`.
+3. Both run through thin runners (`model_runners/run_dap.py`, `model_runners/run_video_depth_anything.py`): DAP 1024×512, ImageNet norm, fp16, 0.12 s/frame, 3.3 GB; VDA vitl fp16 input_size 392, 0.155 s/frame, ~10 GB (the only vitl config that fits 16 GB).
+4. DONE: env python paths, repo and checkpoint in config.json (`model_environments`: panovggt, vggt, dap, video_depth_anything).
+5. DAP tested and adopted 2026-12-10 (section D, "DAP results"); RePer360 is no longer part of the design.
 
 ### Block 4 — Depth (output: `<recording>/depth/`)
 
@@ -1485,11 +1518,11 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 
 #### 4.2 Timeline
 1. Snapshot time = `reference_ntp`.
-2. Per camera, its real rate = non-repeated frames / clip duration.
+2. Per camera, its real rate = non-repeated frames (neither repeated column set) / clip duration.
 3. **Clip fps = the lowest common rate:** floor(the slowest camera's rate), an integer. Ticks sit on a regular grid at that fps; each tick takes the nearest snapshot row.
-   - Snapshots run at about the reference camera's rate (polled at 30 Hz), so faster cameras would otherwise get repeated frames.
+   - Snapshots run at about the time reference camera's rate (polled at 30 Hz), so faster cameras would otherwise get repeated frames.
    - This also cuts the depth work.
-3. Report: drops, rows with the aligner off, repeated frames (from the column only), and sync quality = max |residual_ms| per tick (flag above 1/(2·fps)).
+3. Report: drops, rows with the aligner off, repeated frames per reason (from the two columns only), and sync quality = max |residual_ms| per tick (flag above 1/(2·fps)).
 4. Save `timeline.json`.
 
 #### 4.3 Camera-moved check (tick 0 only, warning only)
@@ -1503,19 +1536,21 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 1. Frame k at byte offset k·w·h·1.5 (I420) → BGR.
 2. `CameraImagePreparer`, target = the depth-model input:
    - Suometry: eye crop, pole mask, height ×2 → 2:1;
+   - every ERP camera (Insta, Suometry): auto-mask value-0 (black) regions, like the Suometry pole (DAP fills them with plausible depth and its pred_mask flags nothing; an Insta black band was seen in images\Insta_3.png);
+   - DAP input: resize to exactly 1024×512 with INTER_CUBIC (the tested path);
    - Ottica: timestamp mask + model crop.
-3. Model inputs in chunks: a PNG folder for both (RePer360, 1008×504; VDA, the cropped Ottica frames, the whole clip in one call).
+3. Model inputs in chunks: a PNG folder for both (DAP, exactly 1024×512 ERP; VDA, the cropped Ottica frames, the whole clip in one call).
 4. Repeated ticks are not inferred; they copy the previous depth.
 
 #### 4.5 Depth inference (CLIs in the model envs)
-- Both models run through thin runner scripts in our repo (accepted exception to "no own code in model envs", user 2026-12-10): `model_runners/run_reper360.py`, `model_runners/run_video_depth_anything.py`. One small script per model, no app logic.
-- RePer360, Matterport checkpoint:
-  - metres = 10·output (the network ends in a sigmoid; run.py never scales);
-  - radial; saturates at 10 m: raw ≥ 0.95 (= 9.5 m before scaling) → invalid. The cut is applied to the RAW ×10 value, before the scale fit (the expected scale ~0.8–0.9 would otherwise move the ceiling to ~8 m);
-  - output = the size of the fed image.
+- Both models run through thin runner scripts in our repo (accepted exception to "no own code in model envs", user 2026-12-10): `model_runners/run_dap.py`, `model_runners/run_video_depth_anything.py`. One small script per model, no app logic.
+- DAP (replaces RePer360, 2026-12-10):
+  - RGB/255 + ImageNet mean/std inside the runner; the adapter writes plain PNGs;
+  - metres = 100·raw (sigmoid output); radial; no cap, so no raw cut;
+  - output = 512×1024 always (the model grid); pred_mask unused.
+- Both runners print the free GPU memory at start and `WARNING: peak reserved GPU memory …` when the peak exceeds it (Windows sysmem fallback hides OOM); the adapter turns that line into a warning.
 - Video Depth Anything: thin runner on a PNG folder → npz key `depths` (N, H, W); vitl, fp16, input_size 392 (decision #30 closed 2026-12-10). No mp4, no `--fp32`, no `--max_res`.
   - Planar (verified 2026-12-10, still checked in 4.7); 32-frame windows, no seam jumps seen in E0.
-  - The runner warns when max_memory_allocated > VRAM (Windows sysmem fallback hides OOM); the adapter turns that line into a warning.
 - Each adapter declares `output_type` (metric_depth / depth_up_to_scale / affine_disparity) and `depth_kind`.
 - Raw output → `depth/raw/<camera_id>.npy` float16. Resume per camera via an input hash; cancel kills the process.
 
@@ -1532,7 +1567,7 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
    - or 1/ref ≈ a·pred + b for disparity outputs.
 3. Checks:
    - tile ratio flatness < 10% on well-weighted tiles (a radial/planar mix-up shows here);
-   - metric k in [0.7, 1.4] (widened 2026-12-10: E0 expects ~0.8–0.9 for RePer360 and ~1.15–1.2 for VDA, at the edges of the old [0.8, 1.25]); outside → warning only;
+   - metric k in [0.7, 1.4] (widened 2026-12-10: expected ~1.0–1.1 for DAP (tape ×0.99/×1.11/×1.07) and ~1.15–1.2 for VDA (E0), at the edges of the old [0.8, 1.25]); outside → warning only;
    - static fraction > 5%.
 4. Optional:
    - a smooth spatial correction if the flatness check fails;
@@ -1543,15 +1578,15 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 2. Static mask per tick = NCC(frame, background texture) > 0.9.
 3. Background depth B = the temporal median of k·pred over the static ticks. Pixels never static use the calibration reference.
 4. k_t = k × the median of B / (k·pred_t) over the static pixels; fall back to k if < 2% are static. Then a 5-tick median, then an EMA (α 0.3).
-5. Static pixels → B. Moving pixels (dilated, with a 5-tick hysteresis, soft border) → k_t·pred_t. For RePer360, a 3-tick median on moving pixels.
-6. Invalid = preparation mask ∪ pred ≤ 0 ∪ non-finite ∪ RePer360 raw ≥ 0.95 (the 4.5 cut, before scaling).
+5. Static pixels → B. Moving pixels (dilated, with a 5-tick hysteresis, soft border) → k_t·pred_t. For single-image models (DAP), a 3-tick median on moving pixels.
+6. Invalid = preparation mask ∪ pred ≤ 0 ∪ non-finite. (No raw cut: DAP has no ceiling.)
 7. Known limit: someone standing still for most of the clip becomes background.
 
 #### 4.9 Save, report, gate
 1. `depth/<camera_id>.npy` float16 metres (S, h, w) on the model grid, `_valid.npy`. Delete raw/.
-2. `depth_fit.json`: per camera k, the k_t stats, static fraction, flatness, model, kind, grid record; cross-camera agreement on 10 ticks.
+2. `depth_fit.json`: per camera k, the k_t stats, static fraction, flatness, model, kind, grid record; the median ref/pred ratio per distance bin (0–3, 3–6, 6–9, ≥ 9 m: shows whether one k per camera is enough, DAP under-reads far walls a little); cross-camera agreement on 10 ticks.
 3. Previews.
-4. Precision table per camera (the 10-bit atlas step at 1, 3, 5, 10 m for its near).
+4. Precision table per camera (the 10-bit atlas step at 1, 3, 5, 10, 15 m for its near; DAP returns depths beyond 10 m).
 5. Check: cross-reprojection on tick 0 + 4 ticks (masked, exposure-normalised error + images). Shown for review, never blocking. Block 5 is always available.
 
 ### Block 5 — TMIV export (output: `<recording>/tmiv_export/`)
@@ -1609,8 +1644,8 @@ Conventions: see the data contract in memory. The TMIV facts were verified in th
 3. Fail if there is no geometry atlas.
 
 ### Open
-- Ottica stream = 1280×720 (confirmed by the user). The blocks 1–3 Ottica model crop (e.g. 1268×720 → 518×294) and the VDA crop are computed at build.
-- DAP as a RePer360 replacement: test on the lab PC first (see E0 item 5).
+- Ottica stream = 1280×720 (confirmed by the user). Insta stream = 3840×1920 (measured live 2026-12-10). The blocks 1–3 Ottica model crop (e.g. 1268×720 → 518×294) and the VDA crop are computed at build.
+- DAP far range: no cap, but a mild under-read of far walls (one wall, −7.7 % after scale at 10.7 m); the depth_fit.json distance bins (4.9) show whether one k per camera is enough. Add a depth-dependent correction only if real clips show a consistent trend.
 - VDA depth is PLANAR (z), verified 2026-12-10 (~85%): run.py --metric back-projects with z=1 rays; DAv2 metric training converts Hypersim radial distance to planar z, VKITTI2 is z-buffer. The 4.7 flatness test still double-checks it.
 
 
