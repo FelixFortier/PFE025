@@ -166,15 +166,29 @@ class CameraImagePreparer:
             notes.append(f"lens profile is for {self.lens_profile.resolution[0]}x{self.lens_profile.resolution[1]}, "
                          f"frame is {width}x{height} (other aspect ratio): not undistorted")
             return frame_bgr, valid, False
-        if (width, height) not in self._undistortion_maps:
-            K = profile.camera_matrix_opencv()
-            self._undistortion_maps[(width, height)] = cv2.initUndistortRectifyMap(
-                K, profile.distortion_array(), None, K, (width, height), cv2.CV_32FC1)
-        map_x, map_y = self._undistortion_maps[(width, height)]
+        map_x, map_y = self.undistortion_maps(width, height)
         image = cv2.remap(frame_bgr, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
         mask = cv2.remap(valid.astype(np.uint8), map_x, map_y, cv2.INTER_NEAREST,
                          borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
         return image, mask, True
+
+    def undistortion_maps(self, width: int, height: int) -> tuple[np.ndarray, np.ndarray] | None:
+        """cv2.remap maps (OpenCV pixel convention) that undistort a width×height frame with the
+        camera's lens profile, keeping its K; None when there is no usable profile. Block 5
+        undistorts the texture with these same maps."""
+        if self.lens_profile is None or self.settings.is_panorama:
+            return None
+        profile = self.lens_profile.scaled_to((width, height))
+        if profile is None:
+            return None
+        if (width, height) not in self._undistortion_maps:
+            K = profile.camera_matrix_opencv()
+            self._undistortion_maps[(width, height)] = cv2.initUndistortRectifyMap(
+                K, profile.distortion_array(), None, K, (width, height), cv2.CV_32FC1)
+        return self._undistortion_maps[(width, height)]
+
+    def eye_rows(self, source_height: int) -> tuple[int, int] | None:
+        return self._eye_rows(source_height)
 
     def _eye_rows(self, source_height: int) -> tuple[int, int] | None:
         if self.settings.projection != "equirect_stereo_tb":
