@@ -49,6 +49,11 @@ class StreamAligner:
     def is_enabled(self) -> bool:
         return self._enabled
 
+    @property
+    def reference_camera_id(self) -> str | None:
+        """Caméra de référence TEMPORELLE (la première de la liste) : les offsets sont relatifs à elle."""
+        return self._cameras[0].camera_id if self._cameras else None
+
     def enable(self):
         """Active l'alignement : calcule les offsets correctifs."""
         self._compute_offsets()

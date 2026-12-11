@@ -1,0 +1,2 @@
+# Only for running the tests (python -m pytest Synchronisation/tests); the app never imports these.
+pytest
