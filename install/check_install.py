@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -28,9 +29,12 @@ def resolve(path: str) -> Path:
     return path if path.is_absolute() else PROJECT / path
 
 
-def run(command: list[str], timeout: float = 30) -> tuple[int, str]:
+ISOLATED = {**os.environ, "PYTHONNOUSERSITE": "1"}        # as the models run: no personal site-packages
+
+
+def run(command: list[str], timeout: float = 30, env: dict | None = None) -> tuple[int, str]:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
         return result.returncode, (result.stdout + result.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as error:
         return -1, str(error)
@@ -139,9 +143,10 @@ def check_config(report: Report, deep: bool) -> None:
             report.ok(f"model {key}")
             continue
         code, out = run([str(paths["python_executable"]), "-c",
-                         "import torch; print('TORCH', torch.__version__, 'CUDA' if torch.cuda.is_available() else 'NO CUDA')"], timeout=180)
+                         "import torch; print('TORCH', torch.__version__, 'CUDA' if torch.cuda.is_available() else 'NO CUDA')"],
+                        timeout=180, env=ISOLATED)
         line = next((l[6:] for l in out.splitlines() if l.startswith("TORCH ")), "")      # other lines: library warnings
-        broken_code, broken = run([str(paths["python_executable"]), "-m", "pip", "check"], timeout=120)
+        broken_code, broken = run([str(paths["python_executable"]), "-m", "pip", "check"], timeout=120, env=ISOLATED)
         if broken_code != 0:
             report.missing(f"model {key}: {broken.splitlines()[0][:110]}",
                            "packages missing: run install\\setup.ps1 -UpdateEnvironments")

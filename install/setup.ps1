@@ -16,6 +16,10 @@ Options:
 param([switch]$SkipTmiv, [switch]$SkipWeights, [switch]$SkipModels, [switch]$UpdateEnvironments)
 
 $ErrorActionPreference = "Stop"
+# Each environment must hold all its packages itself: without this, pip counts packages in the user's
+# personal folder (AppData\Roaming\Python\PythonXY, shared by every env of that Python version) as
+# installed, and may even remove them there when another env pins a different version.
+$env:PYTHONNOUSERSITE = "1"
 $Project = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Manifest = Get-Content (Join-Path $Project "install\manifest.json") -Raw | ConvertFrom-Json
 Set-Location $Project

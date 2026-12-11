@@ -37,7 +37,9 @@ class ModelEnvironmentSettings:
         """PATH entries to prepend (only the ones that exist), as `conda activate` would."""
         folders = [self.environment_folder / sub for sub in CONDA_PATH_FOLDERS]
         existing = [str(folder) for folder in folders if folder.is_dir()]
-        return {"PATH": ";".join(existing)} if existing else {}
+        # PYTHONNOUSERSITE: only the env's own packages, not the user's personal site-packages
+        # (shared by every env of the same Python version; install/setup.ps1 installs the same way).
+        return {"PYTHONNOUSERSITE": "1", **({"PATH": ";".join(existing)} if existing else {})}
 
 
 @dataclass
