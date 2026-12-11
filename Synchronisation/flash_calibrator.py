@@ -31,7 +31,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
-import datetime
+from datetime import datetime, timezone
 import numpy as np
 
 
@@ -372,44 +372,45 @@ class FlashCalibrator:
             total_count=len(self._states),
         )
 
+        self.log_flash_results()
+
     def log_flash_results(self):
-
-        self._flash_metrics_writer = None
-        self._flash_metrics_file = None
-
-        csv_dir = "logs"
-
-        os.makedirs(csv_dir, exist_ok=True)
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-        path = os.path.join(csv_dir, f"flash_metrics_{ts}.csv")
-        self._flash_metrics_file = open(path, "w", newline="", encoding="utf-8")
-        self._flash_metrics_writer = csv.writer(self._flash_metrics_file)
-        self._flash_metrics_writer.writerow([
-            "timestamp",
-            "camera_count",
-            "detected_count",
-            "spread_ms",
-            "max_relative_offset_ms",
-        ])
-
-        max_offset = (
-            max(self._result.relative_offsets_ms.values())
-            if self._result.relative_offsets_ms
-            else 0.0
-        )
-
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
-        self._flash_metrics_writer.writerow([
-            datetime.now().isoformat(),
-            self._result.total_count,
-            self._result.detected_count,
-            f"{self._result.spread_ms:.3f}",
-            f"{max_offset:.3f}",
-        ])
-
-        self._flash_metrics_file.flush()
-
+    
+            self._flash_metrics_writer = None
+            self._flash_metrics_file = None
+    
+            csv_dir = "logs"
+    
+            os.makedirs(csv_dir, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    
+            path = os.path.join(csv_dir, f"flash_metrics_{ts}.csv")
+            self._flash_metrics_file = open(path, "w", newline="", encoding="utf-8")
+            self._flash_metrics_writer = csv.writer(self._flash_metrics_file)
+            self._flash_metrics_writer.writerow([
+                "timestamp",
+                "camera_count",
+                "detected_count",
+                "spread_ms",
+                "max_relative_offset_ms",
+            ])
+    
+            max_offset = (
+                max(self._result.relative_offsets_ms.values())
+                if self._result.relative_offsets_ms
+                else 0.0
+            )
+    
+            now_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            self._flash_metrics_writer.writerow([
+                datetime.now().isoformat(),
+                self._result.total_count,
+                self._result.detected_count,
+                f"{self._result.spread_ms:.3f}",
+                f"{max_offset:.3f}",
+            ])
+    
+            self._flash_metrics_file.flush()
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
 def _save_image(path: str, frame: np.ndarray) -> None:
