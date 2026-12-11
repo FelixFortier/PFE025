@@ -1,0 +1,97 @@
+{
+  "group_name": "ottica",
+  "camera_ids": [
+    "ottica_4k_1",
+    "ottica_4k_2"
+  ],
+  "projections": [
+    "perspective",
+    "perspective"
+  ],
+  "depth_kind": "planar",
+  "lat_ranges": [
+    null,
+    null
+  ],
+  "records": [
+    {
+      "camera_id": "ottica_4k_1",
+      "source_size": [
+        1280,
+        720
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        6,
+        0,
+        1274,
+        720
+      ],
+      "output_size": [
+        518,
+        294
+      ],
+      "scale_x": 2.447876447876448,
+      "scale_y": 2.4489795918367347,
+      "undistorted": true,
+      "notes": []
+    },
+    {
+      "camera_id": "ottica_4k_2",
+      "source_size": [
+        1280,
+        720
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        6,
+        0,
+        1274,
+        720
+      ],
+      "output_size": [
+        518,
+        294
+      ],
+      "scale_x": 2.447876447876448,
+      "scale_y": 2.4489795918367347,
+      "undistorted": true,
+      "notes": []
+    }
+  ],
+  "intrinsics_model": {
+    "ottica_4k_1": {
+      "fx": 323.1380310058594,
+      "fy": 323.5673828125,
+      "cx": 259.0,
+      "cy": 147.0
+    },
+    "ottica_4k_2": {
+      "fx": 323.7181701660156,
+      "fy": 323.4253845214844,
+      "cx": 259.0,
+      "cy": 147.0
+    }
+  },
+  "intrinsics_full": {
+    "ottica_4k_1": {
+      "fx": 766.8123901596483,
+      "fy": 764.1551874290744,
+      "cx": 618.689491859471,
+      "cy": 337.06211166656186,
+      "source": "checkerboard",
+      "vggt_fx": 791.0019755124125,
+      "vggt_fy": 792.4099170918367
+    },
+    "ottica_4k_2": {
+      "fx": 733.8809427116249,
+      "fy": 724.1745580258106,
+      "cx": 621.6820500491988,
+      "cy": 319.92873701448957,
+      "source": "checkerboard",
+      "vggt_fx": 792.4220844990498,
+      "vggt_fy": 792.0621661750638
+    }
+  },
+  "warnings": []
+}

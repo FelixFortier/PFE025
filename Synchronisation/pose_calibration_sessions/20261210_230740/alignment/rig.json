@@ -1,0 +1,548 @@
+{
+  "version": 1,
+  "session_id": "20261210_230740",
+  "created": "2026-12-11T05:35:18",
+  "units": "metres",
+  "pixel_convention": "centre at i+0.5",
+  "world": {
+    "axes": "x forward, y left, z up",
+    "origin_camera": "insta360_pro2_1",
+    "floor_z": -2.040785715873651
+  },
+  "cameras": [
+    {
+      "camera_id": "insta360_pro2_1",
+      "name": "Insta 1",
+      "projection": "equirect",
+      "source_projection": "equirect",
+      "preparation": {
+        "flip": true,
+        "stereo_eye": null,
+        "eye_rows": null,
+        "lens_profile": null,
+        "undistorted": false,
+        "preparation_fingerprint": "41c6b2e1564829c4",
+        "lat_range_deg": [
+          90.0,
+          -90.0
+        ]
+      },
+      "texture_resolution": [
+        3840,
+        1920
+      ],
+      "source_resolution": [
+        3840,
+        1920
+      ],
+      "camera_to_world": [
+        [
+          0.00047901890651278015,
+          -0.020021520414980353,
+          0.9997994345173234,
+          0.0
+        ],
+        [
+          -0.9997139151847039,
+          -0.023918356675803783,
+          0.0,
+          0.0
+        ],
+        [
+          0.02391355947905227,
+          -0.9995134070807663,
+          -0.02002724990707091,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "depth_reference": {
+        "estimation_folder": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\estimate",
+        "group_name": "panorama",
+        "index_in_group": 0,
+        "depth_kind": "radial",
+        "model_record": {
+          "camera_id": "insta360_pro2_1",
+          "source_size": [
+            3840,
+            1920
+          ],
+          "eye_rows": null,
+          "crop_box": [
+            0,
+            0,
+            3840,
+            1920
+          ],
+          "output_size": [
+            1036,
+            518
+          ],
+          "scale_x": 3.7065637065637067,
+          "scale_y": 3.7065637065637067,
+          "undistorted": false,
+          "notes": []
+        },
+        "to_metres": 0.7758278303740943,
+        "metric_depth_p1": 0.6174289584159851,
+        "metric_depth_p99": 6.837833881378174
+      },
+      "valid_mask": "valid_masks/insta360_pro2_1.png",
+      "calibration_still_path": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\frames\\insta360_pro2_1.png",
+      "hor_range": [
+        -180.0,
+        180.0
+      ],
+      "ver_range": [
+        -90.0,
+        90.0
+      ]
+    },
+    {
+      "camera_id": "insta360_pro2_2",
+      "name": "Insta 2",
+      "projection": "equirect",
+      "source_projection": "equirect",
+      "preparation": {
+        "flip": true,
+        "stereo_eye": null,
+        "eye_rows": null,
+        "lens_profile": null,
+        "undistorted": false,
+        "preparation_fingerprint": "41c6b2e1564829c4",
+        "lat_range_deg": [
+          90.0,
+          -90.0
+        ]
+      },
+      "texture_resolution": [
+        3840,
+        1920
+      ],
+      "source_resolution": [
+        3840,
+        1920
+      ],
+      "camera_to_world": [
+        [
+          -0.9751228551548742,
+          -0.011730012393477129,
+          -0.22135295034144256,
+          2.985750379660131
+        ],
+        [
+          0.22119505499099718,
+          0.013379991869707206,
+          -0.9751375286320568,
+          2.2307340026871154
+        ],
+        [
+          0.014399912256109664,
+          -0.9998418657057041,
+          -0.010452859131060487,
+          0.2503865584169244
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "depth_reference": {
+        "estimation_folder": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\estimate",
+        "group_name": "panorama",
+        "index_in_group": 1,
+        "depth_kind": "radial",
+        "model_record": {
+          "camera_id": "insta360_pro2_2",
+          "source_size": [
+            3840,
+            1920
+          ],
+          "eye_rows": null,
+          "crop_box": [
+            0,
+            0,
+            3840,
+            1920
+          ],
+          "output_size": [
+            1036,
+            518
+          ],
+          "scale_x": 3.7065637065637067,
+          "scale_y": 3.7065637065637067,
+          "undistorted": false,
+          "notes": []
+        },
+        "to_metres": 0.7743617340307014,
+        "metric_depth_p1": 0.4612552225589752,
+        "metric_depth_p99": 7.8860392570495605
+      },
+      "valid_mask": "valid_masks/insta360_pro2_2.png",
+      "calibration_still_path": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\frames\\insta360_pro2_2.png",
+      "hor_range": [
+        -180.0,
+        180.0
+      ],
+      "ver_range": [
+        -90.0,
+        90.0
+      ]
+    },
+    {
+      "camera_id": "insta360_pro2_3",
+      "name": "Insta 3",
+      "projection": "equirect",
+      "source_projection": "equirect",
+      "preparation": {
+        "flip": true,
+        "stereo_eye": null,
+        "eye_rows": null,
+        "lens_profile": null,
+        "undistorted": false,
+        "preparation_fingerprint": "41c6b2e1564829c4",
+        "lat_range_deg": [
+          90.0,
+          -90.0
+        ]
+      },
+      "texture_resolution": [
+        3840,
+        1920
+      ],
+      "source_resolution": [
+        3840,
+        1920
+      ],
+      "camera_to_world": [
+        [
+          0.14601293695036813,
+          -0.0048521699263362646,
+          -0.9892711287472113,
+          -3.59348049154209
+        ],
+        [
+          0.9889034594546724,
+          -0.02700505635361248,
+          0.14609003095419143,
+          3.587483262174786
+        ],
+        [
+          -0.027423665063640024,
+          -0.9996234814454508,
+          0.0008547788060859174,
+          -0.02356041291625908
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "depth_reference": {
+        "estimation_folder": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\estimate",
+        "group_name": "panorama",
+        "index_in_group": 2,
+        "depth_kind": "radial",
+        "model_record": {
+          "camera_id": "insta360_pro2_3",
+          "source_size": [
+            3840,
+            1920
+          ],
+          "eye_rows": null,
+          "crop_box": [
+            0,
+            0,
+            3840,
+            1920
+          ],
+          "output_size": [
+            1036,
+            518
+          ],
+          "scale_x": 3.7065637065637067,
+          "scale_y": 3.7065637065637067,
+          "undistorted": false,
+          "notes": []
+        },
+        "to_metres": 0.7418969165024777,
+        "metric_depth_p1": 0.6024930477142334,
+        "metric_depth_p99": 9.238280296325684
+      },
+      "valid_mask": "valid_masks/insta360_pro2_3.png",
+      "calibration_still_path": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\frames\\insta360_pro2_3.png",
+      "hor_range": [
+        -180.0,
+        180.0
+      ],
+      "ver_range": [
+        -90.0,
+        90.0
+      ]
+    },
+    {
+      "camera_id": "ottica_4k_1",
+      "name": "Ottica 4K #1",
+      "projection": "perspective",
+      "source_projection": "perspective",
+      "preparation": {
+        "flip": false,
+        "stereo_eye": null,
+        "eye_rows": null,
+        "lens_profile": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\lens_profiles\\ottica_4k_1.json",
+        "undistorted": true,
+        "preparation_fingerprint": "5462d9dd52f75e80",
+        "lat_range_deg": null
+      },
+      "texture_resolution": [
+        1280,
+        720
+      ],
+      "source_resolution": [
+        1280,
+        720
+      ],
+      "camera_to_world": [
+        [
+          0.41899113261083254,
+          0.2205682945765059,
+          -0.8807928577259828,
+          4.910042808302467
+        ],
+        [
+          0.9076591353415401,
+          -0.12794173675376103,
+          0.39973216786678456,
+          1.1955967135299452
+        ],
+        [
+          -0.02452192538402429,
+          -0.966943917414057,
+          -0.2538072807297248,
+          0.2150052244788474
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "depth_reference": {
+        "estimation_folder": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\estimate",
+        "group_name": "ottica",
+        "index_in_group": 0,
+        "depth_kind": "planar",
+        "model_record": {
+          "camera_id": "ottica_4k_1",
+          "source_size": [
+            1280,
+            720
+          ],
+          "eye_rows": null,
+          "crop_box": [
+            6,
+            0,
+            1274,
+            720
+          ],
+          "output_size": [
+            518,
+            294
+          ],
+          "scale_x": 2.447876447876448,
+          "scale_y": 2.4489795918367347,
+          "undistorted": true,
+          "notes": []
+        },
+        "to_metres": 5.546799938439314,
+        "metric_depth_p1": 2.3819923400878906,
+        "metric_depth_p99": 9.506875991821289
+      },
+      "valid_mask": "valid_masks/ottica_4k_1.png",
+      "calibration_still_path": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\frames\\ottica_4k_1.png",
+      "intrinsics": {
+        "fx": 804.1630420502114,
+        "fy": 801.3764096762645,
+        "cx": 618.689491859471,
+        "cy": 337.06211166656186,
+        "source": "checkerboard, focal \u00d7 1.0487 from the alignment clicks"
+      }
+    },
+    {
+      "camera_id": "ottica_4k_2",
+      "name": "Ottica 4K #2",
+      "projection": "perspective",
+      "source_projection": "perspective",
+      "preparation": {
+        "flip": false,
+        "stereo_eye": null,
+        "eye_rows": null,
+        "lens_profile": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\lens_profiles\\ottica_4k_2.json",
+        "undistorted": true,
+        "preparation_fingerprint": "159e39c7e1f2a92d",
+        "lat_range_deg": null
+      },
+      "texture_resolution": [
+        1280,
+        720
+      ],
+      "source_resolution": [
+        1280,
+        720
+      ],
+      "camera_to_world": [
+        [
+          0.9993861476082977,
+          0.014149771407486737,
+          -0.03204858714143217,
+          1.9707914096320698
+        ],
+        [
+          0.03425134842494189,
+          -0.2024446873930523,
+          0.9786945354283956,
+          -1.422123293870433
+        ],
+        [
+          0.007360237748831959,
+          -0.9791914687717853,
+          -0.2028050649881197,
+          0.30775549337785046
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "depth_reference": {
+        "estimation_folder": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\estimate",
+        "group_name": "ottica",
+        "index_in_group": 1,
+        "depth_kind": "planar",
+        "model_record": {
+          "camera_id": "ottica_4k_2",
+          "source_size": [
+            1280,
+            720
+          ],
+          "eye_rows": null,
+          "crop_box": [
+            6,
+            0,
+            1274,
+            720
+          ],
+          "output_size": [
+            518,
+            294
+          ],
+          "scale_x": 2.447876447876448,
+          "scale_y": 2.4489795918367347,
+          "undistorted": true,
+          "notes": []
+        },
+        "to_metres": 5.638660142685896,
+        "metric_depth_p1": 1.9232596158981323,
+        "metric_depth_p99": 8.530343055725098
+      },
+      "valid_mask": "valid_masks/ottica_4k_2.png",
+      "calibration_still_path": "C:\\Users\\AS94440\\Documents\\Travail_PFE\\PFE025\\Synchronisation\\pose_calibration_sessions\\20261210_230740\\frames\\ottica_4k_2.png",
+      "intrinsics": {
+        "fx": 806.4990945237668,
+        "fy": 795.8322547073734,
+        "cx": 621.6820500491988,
+        "cy": 319.92873701448957,
+        "source": "checkerboard, focal \u00d7 1.0990 from the alignment clicks"
+      }
+    }
+  ],
+  "alignment": {
+    "method": "bundle_adjustment",
+    "levelling_rotation": [
+      [
+        0.00047901890651278015,
+        -0.020021520414980353,
+        0.9997994345173234
+      ],
+      [
+        -0.9997139151847039,
+        -0.023918356675803783,
+        0.0
+      ],
+      [
+        0.02391355947905227,
+        -0.9995134070807663,
+        -0.02002724990707091
+      ]
+    ],
+    "origin_metric": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "floor": {
+      "normal": [
+        0.02391355947905226,
+        -0.9995134070807659,
+        -0.020027249907070898
+      ],
+      "offset": 2.040785715873651,
+      "source": "points"
+    },
+    "mismatch_by_camera_px": {
+      "insta360_pro2_1": 5.797742765354702,
+      "insta360_pro2_2": 3.48303743611318,
+      "insta360_pro2_3": 3.9943021104929217,
+      "ottica_4k_1": 2.2586501725422843,
+      "ottica_4k_2": 1.57845644932447
+    },
+    "position_uncertainty_cm": {
+      "insta360_pro2_1": 0.0,
+      "insta360_pro2_2": 2.411432066780172,
+      "insta360_pro2_3": 2.4998813902810126,
+      "ottica_4k_1": 5.271963021029133,
+      "ottica_4k_2": 11.302592170285685
+    },
+    "rotation_uncertainty_deg": {
+      "insta360_pro2_1": 0.0,
+      "insta360_pro2_2": 0.2725588096061929,
+      "insta360_pro2_3": 0.2635491403077042,
+      "ottica_4k_1": 0.3913002226575604,
+      "ottica_4k_2": 0.9074644830156873
+    },
+    "depth_to_metres": {
+      "insta360_pro2_1": 0.7758278303740943,
+      "insta360_pro2_2": 0.7743617340307014,
+      "insta360_pro2_3": 0.7418969165024777,
+      "ottica_4k_1": 5.546799938439314,
+      "ottica_4k_2": 5.638660142685896
+    },
+    "measurement_deviations_pct": {
+      "insta360_pro2_2\u2013insta360_pro2_1": -0.3880490917468175,
+      "insta360_pro2_1\u2013insta360_pro2_3": -0.4359883134482896,
+      "insta360_pro2_1\u2013ottica_4k_1": -0.037894181439270175,
+      "insta360_pro2_1\u2013ottica_4k_2": -0.011105265091932447,
+      "P17\u2013P12": -0.40120905231872034,
+      "P17\u2013P11": 0.1274283523787357,
+      "P11\u2013P12": 0.11464941500303812,
+      "P12\u2013P13": 0.05745143021242304,
+      "P17\u2013P13": 0.36358211900425375,
+      "P13\u2013P11": 0.41884769808298045,
+      "insta360_pro2_2\u2013insta360_pro2_3": 0.04836728988516503,
+      "insta360_pro2_2\u2013ottica_4k_2": -4.008227751528312
+    },
+    "check_passed": false
+  }
+}

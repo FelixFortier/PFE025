@@ -1,0 +1,6 @@
+# Pinned versions (PyTorch itself is installed by tools/setup_env.py, which picks the CUDA build for your GPU).
+numpy==2.2.6
+pillow==11.3.0
+einops==0.8.1
+huggingface_hub==0.30.2
+safetensors==0.5.3

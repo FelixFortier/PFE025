@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from shared.install_paths import resolve
+
 CONDA_PATH_FOLDERS = ("", "Library/mingw-w64/bin", "Library/usr/bin", "Library/bin", "Scripts", "bin")
 
 
@@ -55,9 +57,9 @@ def load_model_environments(config: dict, warnings: list[str] | None = None) -> 
             continue
         environments[key] = ModelEnvironmentSettings(
             model_name=entry.get("model_name") or key,
-            python_executable=Path(entry["python_executable"]),
-            repository_folder=Path(entry["repository_folder"]),
-            checkpoint_path=Path(entry["checkpoint_path"]),
+            python_executable=resolve(entry["python_executable"]),
+            repository_folder=resolve(entry["repository_folder"]),
+            checkpoint_path=resolve(entry["checkpoint_path"]),
             conda_env_name=entry.get("conda_env_name"))
     return environments
 

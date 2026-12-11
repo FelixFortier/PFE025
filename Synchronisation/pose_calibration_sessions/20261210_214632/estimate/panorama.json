@@ -1,0 +1,99 @@
+{
+  "group_name": "panorama",
+  "camera_ids": [
+    "insta360_pro2_1",
+    "insta360_pro2_2",
+    "insta360_pro2_3"
+  ],
+  "projections": [
+    "equirect",
+    "equirect",
+    "equirect"
+  ],
+  "depth_kind": "radial",
+  "lat_ranges": [
+    [
+      90.0,
+      -90.0
+    ],
+    [
+      90.0,
+      -90.0
+    ],
+    [
+      90.0,
+      -90.0
+    ]
+  ],
+  "records": [
+    {
+      "camera_id": "insta360_pro2_1",
+      "source_size": [
+        3840,
+        1920
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        0,
+        0,
+        3840,
+        1920
+      ],
+      "output_size": [
+        1036,
+        518
+      ],
+      "scale_x": 3.7065637065637067,
+      "scale_y": 3.7065637065637067,
+      "undistorted": false,
+      "notes": []
+    },
+    {
+      "camera_id": "insta360_pro2_2",
+      "source_size": [
+        3840,
+        1920
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        0,
+        0,
+        3840,
+        1920
+      ],
+      "output_size": [
+        1036,
+        518
+      ],
+      "scale_x": 3.7065637065637067,
+      "scale_y": 3.7065637065637067,
+      "undistorted": false,
+      "notes": []
+    },
+    {
+      "camera_id": "insta360_pro2_3",
+      "source_size": [
+        3840,
+        1920
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        0,
+        0,
+        3840,
+        1920
+      ],
+      "output_size": [
+        1036,
+        518
+      ],
+      "scale_x": 3.7065637065637067,
+      "scale_y": 3.7065637065637067,
+      "undistorted": false,
+      "notes": []
+    }
+  ],
+  "intrinsics_model": {},
+  "intrinsics_full": {},
+  "warnings": []
+}

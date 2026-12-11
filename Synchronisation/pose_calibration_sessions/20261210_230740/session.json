@@ -1,0 +1,122 @@
+{
+  "session_id": "20261210_230740",
+  "cameras": {
+    "ottica_4k_1": {
+      "name": "Ottica 4K #1",
+      "model": "Ottica 4K",
+      "projection": "perspective",
+      "flip": false,
+      "stereo_eye": null,
+      "lat_top_deg": null,
+      "lat_bottom_deg": null,
+      "lens_profile": null,
+      "static_mask": null,
+      "timestamp_box": [
+        0,
+        668,
+        380,
+        52
+      ],
+      "resolution": [
+        1280,
+        720
+      ],
+      "frame_ntp_timestamp": 1796962134.4865804,
+      "captured_at": "2026-12-11T04:08:54.735+00:00",
+      "preparation_fingerprint": "2ae90f08609d108d",
+      "motion_fraction": 8.870753126940477e-05,
+      "warnings": []
+    },
+    "ottica_4k_2": {
+      "name": "Ottica 4K #2",
+      "model": "Ottica 4K",
+      "projection": "perspective",
+      "flip": false,
+      "stereo_eye": null,
+      "lat_top_deg": null,
+      "lat_bottom_deg": null,
+      "lens_profile": null,
+      "static_mask": null,
+      "timestamp_box": [
+        0,
+        668,
+        380,
+        52
+      ],
+      "resolution": [
+        1280,
+        720
+      ],
+      "frame_ntp_timestamp": 1796962134.4838538,
+      "captured_at": "2026-12-11T04:08:54.788+00:00",
+      "preparation_fingerprint": "2ae90f08609d108d",
+      "motion_fraction": 3.548301250776191e-05,
+      "warnings": []
+    },
+    "insta360_pro2_1": {
+      "name": "Insta 1",
+      "model": "Insta 360 Pro2",
+      "projection": "equirect",
+      "flip": true,
+      "stereo_eye": null,
+      "lat_top_deg": 90.0,
+      "lat_bottom_deg": -90.0,
+      "lens_profile": null,
+      "static_mask": null,
+      "timestamp_box": null,
+      "resolution": [
+        3840,
+        1920
+      ],
+      "frame_ntp_timestamp": 1796962134.4528227,
+      "captured_at": "2026-12-11T04:08:55.116+00:00",
+      "preparation_fingerprint": "41c6b2e1564829c4",
+      "motion_fraction": 0.0,
+      "warnings": []
+    },
+    "insta360_pro2_2": {
+      "name": "Insta 2",
+      "model": "Insta 360 Pro2",
+      "projection": "equirect",
+      "flip": true,
+      "stereo_eye": null,
+      "lat_top_deg": 90.0,
+      "lat_bottom_deg": -90.0,
+      "lens_profile": null,
+      "static_mask": null,
+      "timestamp_box": null,
+      "resolution": [
+        3840,
+        1920
+      ],
+      "frame_ntp_timestamp": 1796962134.468558,
+      "captured_at": "2026-12-11T04:08:55.512+00:00",
+      "preparation_fingerprint": "41c6b2e1564829c4",
+      "motion_fraction": 0.0,
+      "warnings": []
+    },
+    "insta360_pro2_3": {
+      "name": "Insta 3",
+      "model": "Insta 360 Pro2",
+      "projection": "equirect",
+      "flip": true,
+      "stereo_eye": null,
+      "lat_top_deg": 90.0,
+      "lat_bottom_deg": -90.0,
+      "lens_profile": null,
+      "static_mask": null,
+      "timestamp_box": null,
+      "resolution": [
+        3840,
+        1920
+      ],
+      "frame_ntp_timestamp": 1796962134.444842,
+      "captured_at": "2026-12-11T04:08:55.850+00:00",
+      "preparation_fingerprint": "41c6b2e1564829c4",
+      "motion_fraction": 0.0,
+      "warnings": []
+    }
+  },
+  "created": "2026-12-10T23:08:55",
+  "updated": "2026-12-10T23:08:55"
+}

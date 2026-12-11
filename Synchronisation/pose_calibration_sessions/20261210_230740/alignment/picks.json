@@ -1,0 +1,909 @@
+{
+  "reference": [
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1235.221158006826,
+        985.7829751699654
+      ],
+      "point_group_units": [
+        -6.19811151360196,
+        0.2906094805831191,
+        2.996548902501856
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        764.5631952204016,
+        914.4069951977278
+      ],
+      "point_group_units": [
+        -9.334623351665321,
+        -0.7349286567183507,
+        -3.0911445195786587
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        618.0374667962978,
+        1005.4166982893645
+      ],
+      "point_group_units": [
+        -7.341251737562173,
+        0.644902451581591,
+        -4.597839105863327
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        62.47685069254354,
+        891.8126145214463
+      ],
+      "point_group_units": [
+        -0.7732819587275584,
+        -0.8489591418832058,
+        -7.537955074613571
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1368.3588435562594,
+        1098.5299605650782
+      ],
+      "point_group_units": [
+        -4.732884421457736,
+        1.3906017516304565,
+        3.7356133026481997
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        419.16731487619916,
+        1061.4029549791671
+      ],
+      "point_group_units": [
+        -4.8570585004289075,
+        1.2842427677119035,
+        -5.934813434232072
+      ]
+    }
+  ],
+  "ottica": [
+    {
+      "point_label": "P2",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        1067.9408418657565,
+        253.06029579067123
+      ],
+      "point_group_units": [
+        0.3808305295784585,
+        -0.0950362373719851,
+        0.7368049293665868
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        864.0728100113765,
+        101.61547212741756
+      ],
+      "point_group_units": [
+        0.3899587846870702,
+        -0.44893561332895066,
+        1.440740550059218
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        635.4493742889647,
+        193.35608646188854
+      ],
+      "point_group_units": [
+        -0.008436650710284606,
+        -0.3127389406878733,
+        1.5561014538251077
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        194.2207053469852,
+        114.72127417519913
+      ],
+      "point_group_units": [
+        -0.8575581729049752,
+        -0.4712996033596247,
+        1.5933094207551484
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        945.6200227531285,
+        493.3333333333333
+      ],
+      "point_group_units": [
+        0.22197406911834805,
+        0.0966511018873697,
+        0.6013059910251978
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        475.2673492605233,
+        229.76109215017067
+      ],
+      "point_group_units": [
+        -0.32959035759373123,
+        -0.2603503500864631,
+        1.6574512649093742
+      ]
+    }
+  ],
+  "clicks": [
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        3274.4022177311813,
+        1104.559910752312
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        3780.451249564247,
+        1032.6505315941947
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        2092.4930479375025,
+        1326.566330923853
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        2097.65285580083,
+        959.9041247909082
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1399.5144180956852,
+        1003.5308286280978
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1370.8140844692564,
+        1102.4281417292816
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1235.5237598847457,
+        985.2933543676078
+      ]
+    },
+    {
+      "point_label": "P8",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        689.5788845333599,
+        1087.686818911775
+      ]
+    },
+    {
+      "point_label": "P9",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        503.370730808317,
+        1011.7835862509788
+      ]
+    },
+    {
+      "point_label": "P10",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        416.8450282587999,
+        1059.0387048207106
+      ]
+    },
+    {
+      "point_label": "P11",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        62.90566921158296,
+        895.9878034285855
+      ]
+    },
+    {
+      "point_label": "P12",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        766.6821995126518,
+        914.4538382382906
+      ]
+    },
+    {
+      "point_label": "P13",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1784.4487768396446,
+        910.3053973585875
+      ]
+    },
+    {
+      "point_label": "P14",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        2509.653070256579,
+        902.0675069887328
+      ]
+    },
+    {
+      "point_label": "P15",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        229.3636090561045,
+        1041.2192065068843
+      ]
+    },
+    {
+      "point_label": "P16",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1026.3374040496064,
+        1108.2921685404763
+      ]
+    },
+    {
+      "point_label": "P17",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1129.817426680326,
+        963.5421600099401
+      ]
+    },
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2295.355621822046,
+        1025.5342150860445
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2506.9543339489333,
+        1017.0472323114004
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2015.9199293966217,
+        1253.6279854313989
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        18.97539671119951,
+        1228.964229614653
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3632.2936046860914,
+        1484.0505820845913
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3550.4766934170502,
+        1111.6904647825968
+      ]
+    },
+    {
+      "point_label": "P8",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3082.1526107359177,
+        1116.8790082856947
+      ]
+    },
+    {
+      "point_label": "P9",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2906.412792119707,
+        1028.4164255544479
+      ]
+    },
+    {
+      "point_label": "P10",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2853.893527958119,
+        1059.8523373704338
+      ]
+    },
+    {
+      "point_label": "P11",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2645.121944154161,
+        943.7419316796761
+      ]
+    },
+    {
+      "point_label": "P12",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3229.751301015275,
+        949.8193777231673
+      ]
+    },
+    {
+      "point_label": "P13",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        858.8554837764368,
+        916.71535013203
+      ]
+    },
+    {
+      "point_label": "P14",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        1713.036747280985,
+        923.9782424397065
+      ]
+    },
+    {
+      "point_label": "P15",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2734.743965065023,
+        1042.3695480999236
+      ]
+    },
+    {
+      "point_label": "P16",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3247.4769069089953,
+        1226.5437942270626
+      ]
+    },
+    {
+      "point_label": "P17",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3446.919218860676,
+        1049.5373739012255
+      ]
+    },
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        584.1906097362055,
+        1009.8273547854131
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        853.0591039815008,
+        1030.034352100253
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        308.185644890224,
+        1082.0830017168728
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3727.6451342647974,
+        1000.6126077324683
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3748.5362010805948,
+        1072.1674096868903
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3622.4992634414757,
+        992.2000352037669
+      ]
+    },
+    {
+      "point_label": "P8",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3025.004996714094,
+        1266.102028179804
+      ]
+    },
+    {
+      "point_label": "P9",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        2534.736645972342,
+        1376.386485999565
+      ]
+    },
+    {
+      "point_label": "P10",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        1851.8111352080232,
+        1440.0138845494907
+      ]
+    },
+    {
+      "point_label": "P11",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        1344.7706998988888,
+        849.9425121634007
+      ]
+    },
+    {
+      "point_label": "P12",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        2965.5439497940647,
+        852.1603977807843
+      ]
+    },
+    {
+      "point_label": "P14",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        441.5509943967141,
+        931.3523331423715
+      ]
+    },
+    {
+      "point_label": "P15",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        1416.437134339718,
+        1170.4489497527381
+      ]
+    },
+    {
+      "point_label": "P16",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3545.8147516211943,
+        1143.6310427554158
+      ]
+    },
+    {
+      "point_label": "P17",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3534.7188325860516,
+        971.6315714924102
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        42.92228946787397,
+        208.94845584019723
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        1181.4910830567921,
+        349.29386752631586
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        950.1612409016742,
+        498.7963843855711
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        1082.8997529346843,
+        244.45997470332946
+      ]
+    },
+    {
+      "point_label": "P8",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        707.9959650800582,
+        271.8587140725071
+      ]
+    },
+    {
+      "point_label": "P9",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        530.800685745331,
+        190.05678538264948
+      ]
+    },
+    {
+      "point_label": "P11",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        185.8666704979199,
+        94.87367075423622
+      ]
+    },
+    {
+      "point_label": "P12",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        873.9802199981506,
+        87.43639046112561
+      ]
+    },
+    {
+      "point_label": "P15",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        334.3415880124302,
+        219.71323419576765
+      ]
+    },
+    {
+      "point_label": "P16",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        836.7123205372072,
+        349.4459642048851
+      ]
+    },
+    {
+      "point_label": "P17",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        1028.6844700530094,
+        189.63245711578884
+      ]
+    },
+    {
+      "point_label": "P5",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        866.0736428311109,
+        284.13698469411867
+      ]
+    },
+    {
+      "point_label": "P6",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        779.0148128559825,
+        399.47853685628917
+      ]
+    },
+    {
+      "point_label": "P7",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        694.1025504677568,
+        246.42955773320705
+      ]
+    },
+    {
+      "point_label": "P8",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        144.43938020114015,
+        335.74276937988304
+      ]
+    },
+    {
+      "point_label": "P12",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        256.92890000423796,
+        131.5049981692383
+      ]
+    },
+    {
+      "point_label": "P16",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        469.7250879781737,
+        360.6957500712623
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        1405.002005191359,
+        980.1241578537507
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        227.70776288892222,
+        962.5184147662806
+      ]
+    },
+    {
+      "point_label": "P18",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1195.7720758506007,
+        1350.110982564884
+      ]
+    },
+    {
+      "point_label": "P19",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1642.4010342123754,
+        1308.88369410072
+      ]
+    },
+    {
+      "point_label": "P20",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1511.5303393318295,
+        1504.7133143054982
+      ]
+    },
+    {
+      "point_label": "P21",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        444.14971060568826,
+        201.9232201829352
+      ]
+    },
+    {
+      "point_label": "P22",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        592.1299706233808,
+        238.47411655478862
+      ]
+    },
+    {
+      "point_label": "P23",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        566.3927144806871,
+        436.52668392207244
+      ]
+    },
+    {
+      "point_label": "P24",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        287.3476754260034,
+        312.0451947367439
+      ]
+    },
+    {
+      "point_label": "P21",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        943.4052987303311,
+        168.45095599172024
+      ]
+    },
+    {
+      "point_label": "P22",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        1023.9464044665006,
+        221.77093775257345
+      ]
+    },
+    {
+      "point_label": "P24",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        843.0473528624146,
+        275.0751059801643
+      ]
+    },
+    {
+      "point_label": "P25",
+      "camera_id": "ottica_4k_1",
+      "pixel_full_res": [
+        834.7244183666676,
+        167.40137832195197
+      ]
+    },
+    {
+      "point_label": "P25",
+      "camera_id": "ottica_4k_2",
+      "pixel_full_res": [
+        231.73283365209798,
+        205.61767749311178
+      ]
+    },
+    {
+      "point_label": "P23",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1114.4267243105503,
+        1167.589821835458
+      ]
+    },
+    {
+      "point_label": "P22",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1126.0248738272803,
+        984.4275410628063
+      ]
+    },
+    {
+      "point_label": "P24",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        787.0074740953967,
+        1069.8175041089098
+      ]
+    },
+    {
+      "point_label": "P25",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        744.678746313374,
+        980.1249315598573
+      ]
+    },
+    {
+      "point_label": "P25",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3197.753970602918,
+        1014.7269320828962
+      ]
+    },
+    {
+      "point_label": "P24",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3215.0196749511283,
+        1116.0664150049622
+      ]
+    },
+    {
+      "point_label": "P23",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3388.6891829876217,
+        1340.312788561091
+      ]
+    },
+    {
+      "point_label": "P22",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3442.023444248691,
+        1080.1047188274083
+      ]
+    },
+    {
+      "point_label": "P21",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        3319.821801370882,
+        1020.3158471405224
+      ]
+    },
+    {
+      "point_label": "P21",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3351.236396896586,
+        966.4871980511653
+      ]
+    },
+    {
+      "point_label": "P22",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3534.0290129778236,
+        994.0719186627375
+      ]
+    },
+    {
+      "point_label": "P24",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3062.3391558606554,
+        1155.869292449904
+      ]
+    },
+    {
+      "point_label": "P25",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        2943.810501248451,
+        986.0725655768526
+      ]
+    }
+  ],
+  "floor_points": [
+    "P20",
+    "P19",
+    "P18"
+  ],
+  "focal_scale": {
+    "ottica_4k_1": 1.0487089832791914,
+    "ottica_4k_2": 1.098950861898422
+  }
+}

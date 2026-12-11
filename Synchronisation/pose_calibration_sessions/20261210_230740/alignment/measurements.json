@@ -1,0 +1,86 @@
+[
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_2",
+    "second": "insta360_pro2_1",
+    "metres": 3.75,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_1",
+    "second": "insta360_pro2_3",
+    "metres": 5.1,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_1",
+    "second": "ottica_4k_1",
+    "metres": 5.06,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_1",
+    "second": "ottica_4k_2",
+    "metres": 2.45,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P17",
+    "second": "P12",
+    "metres": 4.64,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P17",
+    "second": "P11",
+    "metres": 9.28,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P11",
+    "second": "P12",
+    "metres": 8.03,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P12",
+    "second": "P13",
+    "metres": 11.78,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P17",
+    "second": "P13",
+    "metres": 7.24,
+    "role": "check"
+  },
+  {
+    "kind": "points",
+    "first": "P13",
+    "second": "P11",
+    "metres": 14.26,
+    "role": "check"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_2",
+    "second": "insta360_pro2_3",
+    "metres": 6.72,
+    "role": "check"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_2",
+    "second": "ottica_4k_2",
+    "metres": 3.95,
+    "role": "check"
+  }
+]

@@ -1,0 +1,13 @@
+diff --git a/source/Encoder/src/Encoder.cpp b/source/Encoder/src/Encoder.cpp
+index 92eb9fe..42ed712 100644
+--- a/source/Encoder/src/Encoder.cpp
++++ b/source/Encoder/src/Encoder.cpp
+@@ -1197,7 +1197,7 @@ private:
+     return atlasList;
+   }
+ 
+-  [[nodiscard]] auto isRedundantBlock(Common::Vec2i topLeft, Common::Vec2i bottomRight,
++  [[nodiscard]] bool isRedundantBlock(Common::Vec2i topLeft, Common::Vec2i bottomRight,
+                                       uint16_t viewIdx) const {
+     if (!m_config.patchRedundancyRemoval) {
+       return false;

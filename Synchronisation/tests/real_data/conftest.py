@@ -2,7 +2,7 @@
 
 Skipped unless PFE_REAL_DATA=1 and real_data_paths.json (gitignored, next to this file) names
 existing folders: {"recording": ".../recordings/record_...", "session": ".../pose_calibration_sessions/..."}.
-Run:  $env:PFE_REAL_DATA=1; ..\\..\\app_venv314\\Scripts\\python.exe -m pytest -q tests/real_data
+Run:  $env:PFE_REAL_DATA=1; ..\\.venv\\Scripts\\python.exe -m pytest -q tests/real_data  (copy real_data_paths.example.json first)
 """
 import json
 import os

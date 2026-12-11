@@ -8,39 +8,39 @@
     "model_environments": {
         "panovggt": {
             "model_name": "panovggt",
-            "conda_env_name": "panovggt",
-            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/panovggt/python.exe",
-            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/PanoVGGT",
-            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/PanoVGGT/checkpoints/model.pt"
+            "conda_env_name": null,
+            "python_executable": "external/envs/panovggt/python.exe",
+            "repository_folder": "external/PanoVGGT",
+            "checkpoint_path": "external/weights/panovggt/model.pt"
         },
         "vggt": {
             "model_name": "vggt",
             "conda_env_name": null,
-            "python_executable": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test/.venv/Scripts/python.exe",
-            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test",
-            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/vggt_test/vggt_test/weights/model.pt"
+            "python_executable": "external/envs/vggt/python.exe",
+            "repository_folder": "model_runners/vggt",
+            "checkpoint_path": "model_runners/vggt/weights/model.pt"
         },
         "dap": {
             "model_name": "dap",
-            "conda_env_name": "dap",
-            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/dap/python.exe",
-            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/Model/DAP",
-            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/Model/DAP_weights/model.pth"
+            "conda_env_name": null,
+            "python_executable": "external/envs/dap/python.exe",
+            "repository_folder": "external/DAP",
+            "checkpoint_path": "external/weights/dap/model.pth"
         },
         "video_depth_anything": {
             "model_name": "video_depth_anything",
-            "conda_env_name": "vda",
-            "python_executable": "C:/Users/AS94440/AppData/Local/miniconda3/envs/vda/python.exe",
-            "repository_folder": "C:/Users/AS94440/Documents/Travail_PFE/Model/Video-Depth-Anything",
-            "checkpoint_path": "C:/Users/AS94440/Documents/Travail_PFE/Model/Video-Depth-Anything/checkpoints/metric_video_depth_anything_vitl.pth"
+            "conda_env_name": null,
+            "python_executable": "external/envs/vda/python.exe",
+            "repository_folder": "external/Video-Depth-Anything",
+            "checkpoint_path": "external/weights/vda/metric_video_depth_anything_vitl.pth"
         }
     },
     "tmiv": {
-        "encoder_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivEncoder.exe",
-        "mux_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivMultiplexer.exe",
-        "vvenc_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/vvencapp.exe",
-        "decoder_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivDecoder.exe",
-        "renderer_exe": "C:/Users/AS94440/Documents/Travail_PFE/tools/tmiv/out/install/cl-release/bin/TmivRenderer.exe",
+        "encoder_exe": "external/tmiv/out/install/cl-release/bin/TmivEncoder.exe",
+        "mux_exe": "external/tmiv/out/install/cl-release/bin/TmivMultiplexer.exe",
+        "vvenc_exe": "external/tmiv/out/install/cl-release/bin/vvencapp.exe",
+        "decoder_exe": "external/tmiv/out/install/cl-release/bin/TmivDecoder.exe",
+        "renderer_exe": "external/tmiv/out/install/cl-release/bin/TmivRenderer.exe",
         "encode_cfg": "tmiv_encode.json",
         "mux_cfg": "tmiv_mux.json"
     },
@@ -173,7 +173,7 @@
             "url": "rtsp://10.180.145.41:8554/live",
             "flip": false,
             "display_delay_ms": 0,
-            "enabled": true,
+            "enabled": false,
             "stereo_eye": "top",
             "lat_top_deg": 90.0,
             "lat_bottom_deg": -90.0,
