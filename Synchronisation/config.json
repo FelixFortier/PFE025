@@ -2,7 +2,7 @@
     "NTP_SERVER": "pool.ntp.org",
     "NTP_SYNC_INTERVAL_SEC": 30,
     "TARGET_FPS": 30,
-    "SYNC_BUFFER_SEC": 5.0,
+    "SYNC_BUFFER_SEC": 3.0,
     "JITTER_WINDOW_SIZE": 60,
     "PLAYOUT_DELAY_MS": 5000,
     "model_environments": {

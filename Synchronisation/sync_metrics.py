@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 
+
 @dataclass
 class PairMetrics:
     """Métriques de synchronisation entre deux caméras."""
@@ -29,7 +30,6 @@ class PairMetrics:
     drift_ms_per_sec: float = 0.0  # dérive de l'offset (ms/s)
     max_abs_offset_ms: float = 0.0 # pire |offset| sur la fenêtre (ms)
     samples: int = 0               # nombre d'échantillons collectés
-
 
 class SyncMetricsEngine:
     """Calcule en continu les métriques de synchro entre flux caméra.
@@ -53,24 +53,51 @@ class SyncMetricsEngine:
                 self._history[key] = collections.deque(maxlen=window_size)
 
         # ── CSV logging ──────────────────────────────────────────────────────────
-        self._csv_writer = None
-        self._csv_file = None
+        self._pair_metrics_writer = None
+        self._pair_metrics_file = None
+
+        self._summary_writer = None
+        self._summary_metrics_file = None
+
+        self._flash_metrics_writer = None
+        self._flash_metrics_file = None
+        
         if csv_dir:
             try:
                 os.makedirs(csv_dir, exist_ok=True)
                 ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
                 path = os.path.join(csv_dir, f"sync_metrics_{ts}.csv")
-                self._csv_file = open(path, "w", newline="", encoding="utf-8")
-                self._csv_writer = csv.writer(self._csv_file)
-                self._csv_writer.writerow([
-                    "timestamp_utc", "cam_a", "cam_b",
-                    "offset_ms", "jitter_ms", "drift_ms_per_sec",
-                    "max_abs_offset_ms", "samples",
+                self._pair_metrics_file = open(path, "w", newline="", encoding="utf-8")
+                self._pair_metrics_writer = csv.writer(self._pair_metrics_file)
+                self._pair_metrics_writer.writerow([
+                    "timestamp_utc", 
+                    "cam_a", 
+                    "cam_b",
+                    "offset_ms", 
+                    "jitter_ms", 
+                    "drift_ms_per_sec",
+                    "max_abs_offset_ms",
+                    "samples",
                 ])
+
+                path = os.path.join(csv_dir, f"summary_metrics_{ts}.csv")
+                self._summary_metrics_file = open(path, "w", newline="", encoding="utf-8")
+                self._summary_writer = csv.writer(self._summary_metrics_file)
+                self._summary_writer.writerow([
+                    "timestamp_utc",
+                    "max_offset_ms",
+                    "avg_jitter_ms",
+                    "avg_drift_ms_per_sec",
+                    "visual_desync_ms",
+                    "max_residual_ms",
+                ])
+
                 print(f"[SyncMetrics] Logging CSV → {path}", flush=True)
             except Exception as e:
                 print(f"[SyncMetrics] CSV logging désactivé : {e}", flush=True)
-                self._csv_writer = None
+                self._pair_metrics_writer = None
+                self._summary_writer = None
 
     # ── API publique ────────────────────────────────────────────────────────
 
@@ -118,28 +145,64 @@ class SyncMetricsEngine:
 
     def _log_csv(self, metrics: list[PairMetrics]):
         """Ajoute les métriques au fichier CSV si actif."""
-        if not self._csv_writer or not metrics:
+        if not self._pair_metrics_writer or not metrics:
             return
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(
-            timespec="milliseconds")
+        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
         for m in metrics:
-            self._csv_writer.writerow([
-                now_utc, m.cam_a_id, m.cam_b_id,
-                f"{m.offset_ms:.3f}", f"{m.jitter_ms:.3f}",
-                f"{m.drift_ms_per_sec:.4f}", f"{m.max_abs_offset_ms:.3f}",
+            self._pair_metrics_writer.writerow([
+                now_utc, 
+                m.cam_a_id, 
+                m.cam_b_id,
+                f"{m.offset_ms:.3f}", 
+                f"{m.jitter_ms:.3f}",
+                f"{m.drift_ms_per_sec:.4f}", 
+                f"{m.max_abs_offset_ms:.3f}",
                 m.samples,
             ])
-        self._csv_file.flush()
+        self._pair_metrics_file.flush()
+
+    def log_summary(
+        self,
+        max_offset_ms: float,
+        avg_jitter_ms: float,
+        avg_drift_ms_per_sec: float,
+        visual_desync_ms: float,
+        max_residual_ms: float,
+    ):
+        if self._summary_writer is None:
+            return
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+        self._summary_writer.writerow([
+            now_utc,
+            f"{max_offset_ms:.3f}",
+            f"{avg_jitter_ms:.3f}",
+            f"{avg_drift_ms_per_sec:.4f}",
+            f"{visual_desync_ms:.3f}",
+            f"{max_residual_ms:.3f}",
+        ])
+
+        self._summary_metrics_file.flush()
+
+
 
     def close(self):
         """Ferme le fichier CSV de logging."""
-        if self._csv_file:
+        if self._pair_metrics_file:
             try:
-                self._csv_file.close()
+                self._pair_metrics_file.close()
             except Exception:
                 pass
-            self._csv_file = None
-            self._csv_writer = None
+            self._pair_metrics_file = None
+            self._pair_metrics_writer = None
+
+        if self._summary_metrics_file:
+                    try:
+                        self._summary_metrics_file.close()
+                    except Exception:
+                        pass
+                    self._summary_metrics_file = None
+                    self._summary_writer = None
 
     # ── Calcul interne ──────────────────────────────────────────────────────
 

@@ -25,11 +25,13 @@ Le résultat est ``{camera_id: ntp_timestamp}`` au moment du franchissement.
 
 from __future__ import annotations
 
+import csv
+import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
-
+import datetime
 import numpy as np
 
 
@@ -42,6 +44,12 @@ DEFAULT_BASELINE_SAMPLES = 10      # K échantillons pour le baseline
 DEFAULT_THRESHOLD_DELTA  = 12.0    # écart luma min (échelle 0-255)
 ROI_FRACTION             = 1.0     # ROI = image entière (robuste 360° fisheye)
 
+@dataclass
+class ROI:
+    x: int
+    y: int
+    width : int
+    height : int
 
 @dataclass
 class _CamState:
@@ -54,6 +62,7 @@ class _CamState:
     first_frame: Optional[np.ndarray] = None
     last_frame: Optional[np.ndarray] = None
     frame_shape: Optional[tuple] = None
+    roi : ROI = None
 
 
 @dataclass
@@ -63,6 +72,8 @@ class FlashResult:
     spread_ms: float
     relative_offsets_ms: dict[str, float]  # par rapport au plus précoce
     not_detected: list[str]                # noms des caméras sans détection
+    detected_count: int = 0
+    total_count: int = 0
 
 
 class FlashCalibrator:
@@ -103,6 +114,8 @@ class FlashCalibrator:
                     st.last_ntp_seen = buf[-1].capture_monotonic
             except Exception:
                 pass
+            if c.roi:
+                st.roi = c.roi
             self._states[c.camera_id] = st
         self._t_start_mono = time.monotonic()
         self._t_first_detect_mono = None
@@ -196,7 +209,10 @@ class FlashCalibrator:
         for tf in new_frames:
             st.last_ntp_seen = tf.capture_monotonic
             try:
-                luma = _mean_luma_center(tf.frame)
+                if st.roi is not None:
+                    luma = _mean_luma_roi(tf.frame, st.roi)
+                else :
+                    luma = _mean_luma_center(tf.frame)
             except Exception:
                 continue
             st.samples.append((tf.capture_monotonic, luma))
@@ -352,8 +368,47 @@ class FlashCalibrator:
             spread_ms=spread,
             relative_offsets_ms=offsets,
             not_detected=not_detected,
+            detected_count=len(detections),
+            total_count=len(self._states),
         )
 
+    def log_flash_results(self):
+
+        self._flash_metrics_writer = None
+        self._flash_metrics_file = None
+
+        csv_dir = "logs"
+
+        os.makedirs(csv_dir, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        path = os.path.join(csv_dir, f"flash_metrics_{ts}.csv")
+        self._flash_metrics_file = open(path, "w", newline="", encoding="utf-8")
+        self._flash_metrics_writer = csv.writer(self._flash_metrics_file)
+        self._flash_metrics_writer.writerow([
+            "timestamp",
+            "camera_count",
+            "detected_count",
+            "spread_ms",
+            "max_relative_offset_ms",
+        ])
+
+        max_offset = (
+            max(self._result.relative_offsets_ms.values())
+            if self._result.relative_offsets_ms
+            else 0.0
+        )
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+        self._flash_metrics_writer.writerow([
+            datetime.now().isoformat(),
+            self._result.total_count,
+            self._result.detected_count,
+            f"{self._result.spread_ms:.3f}",
+            f"{max_offset:.3f}",
+        ])
+
+        self._flash_metrics_file.flush()
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -396,3 +451,34 @@ def _mean_luma_center(frame: np.ndarray) -> float:
     else:
         roi = frame[y0:y0 + rh:step, x0:x0 + rw:step, 0].astype(np.float32)
     return float(roi.mean())
+
+
+def _mean_luma_roi(frame: np.ndarray, roi: ROI) -> float:
+    """Luminance moyenne d'une ROI tracée par l'utilisateur.
+    La ROI doit être très précise donc pas de downsampling nécessaire
+    """
+    x0 = max(0, roi.x)
+    y0 = max(0, roi.y)
+    x1 = min(frame.shape[1], roi.x + roi.width)
+    y1 = min(frame.shape[0], roi.y + roi.height)
+
+    if x1 > x0 and y1 > y0:
+        frame = frame[y0:y1, x0:x1]
+
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    
+    if frame.ndim == 2:
+        roi_pixels = frame.astype(np.float32)
+
+    elif frame.shape[2] >= 3:
+        roi3 = frame[..., :3]
+        b = roi3[..., 0].astype(np.float32)
+        g = roi3[..., 1].astype(np.float32)
+        r = roi3[..., 2].astype(np.float32)
+        roi_pixels = (0.114 * b + 0.587 * g + 0.299 * r)
+    
+    else:
+        roi_pixels = frame[..., 0].astype(np.float32)
+
+    return float(roi_pixels.mean())

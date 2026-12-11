@@ -32,6 +32,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Optional
+from flash_calibrator import ROI
 
 import av
 import cv2
@@ -481,6 +482,9 @@ class RtpCameraStream:
         self._fps_start = time.monotonic()
 
         self._clock_model = _RTCPClock()
+
+        # Region of Interest for flash calibration. Grabbed from config file or None. Drawn by user in ROIDialog
+        self.roi: ROI | None = None
 
     # ── API publique ──────────────────────────────────────────────────────
 

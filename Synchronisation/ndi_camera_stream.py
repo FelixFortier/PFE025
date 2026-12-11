@@ -27,6 +27,8 @@ import os
 import sys
 import threading
 import time
+print("IMPORTING ROIDialog")
+from flash_calibrator import ROI
 
 import numpy as np
 
@@ -208,6 +210,10 @@ class NdiCameraStream:
         #   ntp = tc_sec + anchor_offset
         # Recalibré à chaque reconnexion.
         self._anchor_offset: float | None = None
+
+        # Region of Interest for flash calibration. Grabbed from config file or None. Drawn by user in ROIDialog
+        self.roi: ROI | None = None
+        print("ndi init done")
 
     # ── API publique ────────────────────────────────────────────────────────
 
@@ -466,3 +472,5 @@ class NdiCameraStream:
             self._actual_fps = self._fps_count / elapsed
             self._fps_count = 0
             self._fps_start = now
+
+print("End of NDI def")
