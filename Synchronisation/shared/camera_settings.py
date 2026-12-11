@@ -6,7 +6,7 @@ through `CameraSettings`, never by display name or list order.
 
 `preparation_fingerprint()` changes whenever something that changes the
 pixels changes (projection, resolution, flip, eye, latitude range, NDI
-bandwidth, lens profile file, static mask file). Recordings and the rig store
+bandwidth, lens profile file, static mask file, burned-in timestamp box). Recordings and the rig store
 it, so a later block can warn when they no longer match.
 
 Missing or odd config values never raise: they get a default and a message
@@ -43,6 +43,8 @@ class CameraSettings:
     ndi_bandwidth: str | None              # "highest" | "lowest" ("lowest" can lower the resolution)
     lens_profile_path: Path | None
     static_mask_path: Path | None          # static_masks/<camera_id>.png at source resolution, white = valid
+    # Burned-in clock to mask (per model, config "timestamp_box"): (x, y, width, height) in source pixel indices.
+    timestamp_box: tuple[int, int, int, int] | None = None
 
     @property
     def is_panorama(self) -> bool:
@@ -61,6 +63,8 @@ class CameraSettings:
             "lens_profile": _file_hash(self.lens_profile_path),
             "static_mask": _file_hash(self.static_mask_path),
         }
+        if self.timestamp_box is not None:     # only when set, so fingerprints of cameras without one don't change
+            fields["timestamp_box"] = list(self.timestamp_box)
         text = json.dumps(fields, sort_keys=True)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -109,6 +113,7 @@ def load_camera_settings(config: dict, warnings: list[str] | None = None,
             ndi_bandwidth=(model.get("bandwidth") or None) if camera.get("protocol") == "ndi" else None,
             lens_profile_path=_read_path(camera.get("lens_profile"), app_folder),
             static_mask_path=_read_path(camera.get("static_mask"), app_folder),
+            timestamp_box=_read_timestamp_box(model.get("timestamp_box"), camera_id, warnings),
         )
     return settings
 
@@ -122,6 +127,20 @@ def _read_resolution(value, camera_id: str, warnings: list[str]) -> tuple[int, i
         warnings.append(f"{camera_id}: model resolution {value!r} is not [W, H]: treated as unknown")
         return None
     return (width, height)
+
+
+def _read_timestamp_box(value, camera_id: str, warnings: list[str]) -> tuple[int, int, int, int] | None:
+    if value is None:
+        return None
+    try:
+        x, y, width, height = (int(v) for v in value)
+    except (TypeError, ValueError):
+        warnings.append(f"{camera_id}: model timestamp_box {value!r} is not [x, y, width, height]: ignored")
+        return None
+    if width <= 0 or height <= 0:
+        warnings.append(f"{camera_id}: model timestamp_box {value!r} has no area: ignored")
+        return None
+    return (x, y, width, height)
 
 
 def _read_stereo_eye(camera: dict, projection: str, warnings: list[str]) -> str | None:
