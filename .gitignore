@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 logs/
 recordings/
+pose_calibration_sessions/
 reference_project/
 *.csv
 *.log

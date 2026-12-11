@@ -556,6 +556,22 @@ class MainWindow(QMainWindow):
         self._btn_record.clicked.connect(self._on_record_toggle)
         tb.addWidget(self._btn_record)
 
+        # Pose calibration (blocks 1-3): its own window, using these live streams
+        self._pose_calibration_window = None
+        self._btn_pose_calibration = QPushButton("\u25ce  Pose calibration")
+        self._btn_pose_calibration.setFixedSize(150, 28)
+        self._btn_pose_calibration.setToolTip("Capture → Estimate → Alignment → rig.json (where every camera is in the room)")
+        self._btn_pose_calibration.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {_BG2}; color: {_TEXT};
+                border: 1px solid {_BORDER}; border-radius: 4px;
+                font-size: 11px; font-weight: bold;
+            }}
+            QPushButton:hover {{ border-color: {_BLUE}; }}
+        """)
+        self._btn_pose_calibration.clicked.connect(self._on_pose_calibration)
+        tb.addWidget(self._btn_pose_calibration)
+
         self._lbl_rec_elapsed = _lbl("", 11, _RED, mono=True, bold=True)
         self._lbl_rec_elapsed.setVisible(False)
         tb.addWidget(self._lbl_rec_elapsed)
@@ -1615,6 +1631,20 @@ class MainWindow(QMainWindow):
                 QPushButton:pressed {{ background-color: #b62324; }}
             """)
 
+    def _on_pose_calibration(self):
+        """Opens (or raises) the pose calibration window. It reads this app's live streams at each
+        capture, so a restart from Manage Streams is picked up."""
+        if self._pose_calibration_window is None:
+            from models.model_environment import load_model_environments
+            from pose_calibration.pose_calibration_window import PoseCalibrationWindow
+            self._pose_calibration_window = PoseCalibrationWindow(
+                stream_provider=lambda: {stream.camera_id: stream for stream in self.runtime.streams},
+                settings_provider=lambda: load_camera_settings(self.runtime.configs or {}),
+                model_environments=load_model_environments(self.runtime.configs or {}))
+        self._pose_calibration_window.show()
+        self._pose_calibration_window.raise_()
+        self._pose_calibration_window.activateWindow()
+
     def _on_align_toggle(self):
         self.runtime.aligner.toggle()
         self._note_aligner_state_for_recording(
@@ -1763,6 +1793,9 @@ class MainWindow(QMainWindow):
             print(e)
 
         from PyQt5.QtWidgets import QApplication
+
+        if self._pose_calibration_window is not None:      # cancels a running model, if any
+            self._pose_calibration_window.close()
 
         for t in (self._timer_video, self._timer_metrics,
                   self._timer_flash, self._timer_rec):

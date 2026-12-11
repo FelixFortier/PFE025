@@ -69,3 +69,34 @@ def model_intrinsics_to_full_resolution(intrinsics_model: np.ndarray, record: Im
         "cy": float(crop_y0 + K[1, 2] * record.scale_y),
         "source": source,
     }
+
+
+def depth_to_camera_points(depth: np.ndarray, projection: str, intrinsics: dict | None = None,
+                           lat_range_deg: tuple[float, float] = (90.0, -90.0)) -> np.ndarray:
+    """(H, W) depth on its own pixel grid → (H, W, 3) points in camera axes (OpenCV).
+
+    equirect: depth is RADIAL (distance along the unit ray); perspective: PLANAR (z), with
+    `intrinsics` fx, fy, cx, cy of that same grid in the pixel-centre convention.
+    """
+    height, width = depth.shape
+    u, v = np.meshgrid(np.arange(width) + 0.5, np.arange(height) + 0.5)
+    pixels = np.stack([u.ravel(), v.ravel()], axis=1)
+    if projection == "perspective":
+        if intrinsics is None:
+            raise ValueError("perspective depth needs intrinsics")
+        rays = unproject_perspective(pixels, intrinsics)
+    else:
+        rays = unproject_erp(pixels, width, height, lat_range_deg)
+    return (rays * depth.reshape(-1, 1)).reshape(height, width, 3)
+
+
+def transform_points(points: np.ndarray, camera_to_world: np.ndarray) -> np.ndarray:
+    """(..., 3) camera-axes points → the same shape in world (group) coordinates."""
+    rotation, translation = np.asarray(camera_to_world)[:3, :3], np.asarray(camera_to_world)[:3, 3]
+    return points @ rotation.T + translation
+
+
+def is_rotation_matrix(rotation: np.ndarray, tolerance: float = 1e-3) -> bool:
+    rotation = np.asarray(rotation, np.float64)
+    return bool(np.allclose(rotation.T @ rotation, np.eye(3), atol=tolerance)
+                and abs(np.linalg.det(rotation) - 1.0) < tolerance)
