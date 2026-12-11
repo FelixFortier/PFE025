@@ -3,8 +3,10 @@ __pycache__/
 *.pyo
 logs/
 recordings/
+pose_calibration_sessions/
 reference_project/
 *.csv
 *.log
 .vscode/
 .python-version
+Synchronisation/tests/real_data/real_data_paths.json
