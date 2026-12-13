@@ -57,11 +57,15 @@ One line per piece (`OK`, `MISSING` with what to do, or `WARNING`), then `READY`
 
 ## 4. Use
 
-From `PFE025\Synchronisation`:
+**Start the app by double-clicking `run_app.bat`** (in `PFE025`). It always uses the project's own Python (`PFE025\.venv`) and says so if the install has not been run.
+
+Do not start it with plain `python main.py`: `python` is whichever Python the PC finds first, not the project's. It does not have the packages the install set up (errors such as "No module named numpy"), or it picks up old packages from a personal folder (`%APPDATA%\Python\PythonXY\site-packages`). If the install has not been run, run it first (section 2).
+
+Other commands, from `PFE025\Synchronisation`:
 
 | What | Command |
 |---|---|
-| The app (cameras, recording, calibration) | `..\.venv\Scripts\python.exe main.py` |
+| The app (cameras, recording, calibration) | `..\run_app.bat` (or `..\.venv\Scripts\python.exe main.py`) |
 | Depth + TMIV export, encoding, validation on the newest recording | `..\.venv\Scripts\python.exe run_tmiv_end_to_end.py` |
 | Moving-camera preview of an existing export | `..\.venv\Scripts\python.exe run_tmiv_end_to_end.py --skip-depth --skip-export --skip-encode --preview` |
 | Tests | `..\.venv\Scripts\python.exe -m pytest -q tests` |
