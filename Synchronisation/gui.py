@@ -515,6 +515,7 @@ class MainWindow(QMainWindow):
         self._last_metrics_log = 0.0
         self.logged_delta_ms = 0.0
         self.logged_temp_res_ms = 0.0
+        self._delta_samples = []
 
     # ── Construction UI ───────────────────────────────────────────────────────
 
@@ -1084,6 +1085,8 @@ class MainWindow(QMainWindow):
             if self.runtime.aligner.is_enabled and snap is not None:
                 ref_residual = snap.residuals_ms.get(ref_cam.camera_id, 0.0)
 
+            
+
             for cam in self.runtime.streams[1:]:
                 cid = cam.camera_id
                 # ── Graphe 1 : désync visuelle (frame réellement affichée) ──
@@ -1097,7 +1100,8 @@ class MainWindow(QMainWindow):
                                + getattr(cam, "calib_delay_sec", 0.0))
                     cam_vis = cam_tf.ntp_timestamp + cam_eff
                     delta_ms = (cam_vis - ref_vis) * 1000.0
-                    self.logged_delta_ms = max(self.logged_delta_ms, abs(delta_ms)) # For logging
+                    #self.logged_delta_ms = max(self.logged_delta_ms, abs(delta_ms)) # For logging
+                    self._delta_samples.append(abs(delta_ms))
                     self._plot_history[cid].append(delta_ms)
                 else:
                     if cid not in self._plot_history:
@@ -1124,14 +1128,24 @@ class MainWindow(QMainWindow):
             self._plot_time_history.append(t_sec)
 
             now = time.monotonic()
-            if now - self._last_metrics_log > 2.0:
+            if now - self._last_metrics_log > 0.2:
+                if self._delta_samples:
+                    mean_delta = float(np.mean(self._delta_samples))
+                    max_delta = float(np.max(self._delta_samples))
+                else:
+                    mean_delta = float("nan")
+                    max_delta = float("nan")
                 self.runtime.metrics_engine.log_summary(
                     max_offset_ms=max_off_display,
                     avg_jitter_ms=avg_jitter,
                     avg_drift_ms_per_sec=avg_drift,
-                    visual_desync_ms=self.logged_delta_ms,
+                    visual_desync_ms=mean_delta,
                     max_residual_ms=self.logged_temp_res_ms,
                 )
+
+                self.logged_delta_ms = 0.0
+                self.logged_temp_res_ms = 0.0
+                self._delta_samples.clear()
                 self._last_metrics_log = now
 
             # Marker vertical si l'état d'alignement a changé
