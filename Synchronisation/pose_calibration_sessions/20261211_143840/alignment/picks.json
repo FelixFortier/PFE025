@@ -1,0 +1,78 @@
+{
+  "clicks": [
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        622.4640781875615,
+        1049.8198443919462
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        723.7039566896693,
+        1034.3495281591672
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        625.6672970458195,
+        1246.3713949487371
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        728.3947059549254,
+        1205.5618763410102
+      ]
+    },
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1626.5763866108155,
+        959.1083722152725
+      ]
+    },
+    {
+      "point_label": "P2",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1680.5657848740882,
+        960.069037664797
+      ]
+    },
+    {
+      "point_label": "P3",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1623.7424235347185,
+        1051.0440557347597
+      ]
+    },
+    {
+      "point_label": "P4",
+      "camera_id": "insta360_pro2_1",
+      "pixel_full_res": [
+        1679.461019607135,
+        1046.9612275742809
+      ]
+    },
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_3",
+      "pixel_full_res": [
+        3783.1072874809142,
+        966.8192325228831
+      ]
+    }
+  ],
+  "floor_points": [],
+  "focal_scale": {}
+}

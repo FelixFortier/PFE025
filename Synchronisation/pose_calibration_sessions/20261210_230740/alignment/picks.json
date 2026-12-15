@@ -297,14 +297,6 @@
       ]
     },
     {
-      "point_label": "P1",
-      "camera_id": "insta360_pro2_2",
-      "pixel_full_res": [
-        2295.355621822046,
-        1025.5342150860445
-      ]
-    },
-    {
       "point_label": "P2",
       "camera_id": "insta360_pro2_2",
       "pixel_full_res": [
@@ -894,6 +886,14 @@
       "pixel_full_res": [
         2943.810501248451,
         986.0725655768526
+      ]
+    },
+    {
+      "point_label": "P1",
+      "camera_id": "insta360_pro2_2",
+      "pixel_full_res": [
+        2295.1316905788285,
+        1025.2721311282676
       ]
     }
   ],

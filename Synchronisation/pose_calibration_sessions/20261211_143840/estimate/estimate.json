@@ -1,0 +1,61 @@
+{
+  "session_id": "20261211_143840",
+  "created": "2026-12-11T14:40:36",
+  "groups": {
+    "panorama": {
+      "camera_ids": [
+        "insta360_pro2_1",
+        "insta360_pro2_2",
+        "insta360_pro2_3"
+      ],
+      "depth_kind": "radial",
+      "model_size": [
+        1036,
+        518
+      ],
+      "camera_centres": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -2.6508,
+          -0.2962,
+          3.718
+        ],
+        [
+          -4.5784,
+          0.0206,
+          -4.6585
+        ]
+      ],
+      "median_depth": [
+        2.739288330078125,
+        2.7747678756713867,
+        2.012958526611328
+      ]
+    },
+    "ottica": {
+      "camera_ids": [
+        "ottica_4k_2"
+      ],
+      "depth_kind": "planar",
+      "model_size": [
+        518,
+        294
+      ],
+      "camera_centres": [
+        [
+          -0.0,
+          -0.0,
+          0.0
+        ]
+      ],
+      "median_depth": [
+        0.8553593754768372
+      ]
+    }
+  },
+  "warnings": []
+}
