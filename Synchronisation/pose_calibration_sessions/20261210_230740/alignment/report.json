@@ -1,0 +1,279 @@
+{
+  "created": "2026-12-11T05:35:18",
+  "method": "bundle_adjustment",
+  "clicks": 89,
+  "points": 22,
+  "mismatch_by_click_px": {
+    "P1 insta360_pro2_1": 1.2626216291622536,
+    "P1 insta360_pro2_2": 3.1094439179817432,
+    "P1 insta360_pro2_3": 0.9597871482439935,
+    "P2 insta360_pro2_1": 3.9594321620364457,
+    "P2 insta360_pro2_2": 2.4639974755576883,
+    "P2 insta360_pro2_3": 2.4911601896979376,
+    "P2 ottica_4k_1": 2.278543680691153,
+    "P3 insta360_pro2_1": 0.14419774919518158,
+    "P3 insta360_pro2_2": 1.2977361744818665,
+    "P3 insta360_pro2_3": 2.987920466402588,
+    "P4 insta360_pro2_1": 6.8227076990505875,
+    "P4 insta360_pro2_2": 1.3237809748707732,
+    "P4 insta360_pro2_3": 2.8490699503075785,
+    "P5 insta360_pro2_1": 1.6305800940574164,
+    "P5 insta360_pro2_2": 0.3367261127683658,
+    "P5 insta360_pro2_3": 2.596428437139916,
+    "P5 ottica_4k_1": 0.5252685513204325,
+    "P5 ottica_4k_2": 0.49923419783462963,
+    "P6 insta360_pro2_1": 1.3436704259130063,
+    "P6 insta360_pro2_2": 1.526115807490055,
+    "P6 insta360_pro2_3": 2.369242633436453,
+    "P6 ottica_4k_1": 1.067433331054566,
+    "P6 ottica_4k_2": 0.2451721041068411,
+    "P7 insta360_pro2_1": 1.6384180100401093,
+    "P7 insta360_pro2_2": 2.039562842395432,
+    "P7 insta360_pro2_3": 1.5562053601354393,
+    "P7 ottica_4k_1": 1.5821725611946054,
+    "P7 ottica_4k_2": 0.2561337522643874,
+    "P8 insta360_pro2_1": 6.54156241544564,
+    "P8 insta360_pro2_2": 0.8494344223485607,
+    "P8 insta360_pro2_3": 0.7283808471982576,
+    "P8 ottica_4k_1": 1.5462458531538108,
+    "P8 ottica_4k_2": 0.618136094604458,
+    "P9 insta360_pro2_1": 1.8468513046736115,
+    "P9 insta360_pro2_2": 4.298648931884084,
+    "P9 insta360_pro2_3": 0.5582072714323152,
+    "P9 ottica_4k_1": 4.4162276345796405,
+    "P10 insta360_pro2_1": 2.477772117758945,
+    "P10 insta360_pro2_2": 1.999198891345263,
+    "P10 insta360_pro2_3": 0.4176913429835559,
+    "P11 insta360_pro2_1": 4.465431943029471,
+    "P11 insta360_pro2_2": 12.34158822955521,
+    "P11 insta360_pro2_3": 2.9218952876850826,
+    "P11 ottica_4k_1": 5.125712835484635,
+    "P12 insta360_pro2_1": 9.366027065257011,
+    "P12 insta360_pro2_2": 4.080254073869355,
+    "P12 insta360_pro2_3": 9.827845859178288,
+    "P12 ottica_4k_1": 1.7392715206422353,
+    "P12 ottica_4k_2": 1.6453299072994216,
+    "P13 insta360_pro2_1": 12.229092697239672,
+    "P13 insta360_pro2_2": 1.5224317849456068,
+    "P14 insta360_pro2_1": 2.8392858492658397,
+    "P14 insta360_pro2_2": 6.21208574588041,
+    "P14 insta360_pro2_3": 10.121285141542277,
+    "P15 insta360_pro2_1": 8.614891087224441,
+    "P15 insta360_pro2_2": 0.6205086021504553,
+    "P15 insta360_pro2_3": 1.3704187146675533,
+    "P15 ottica_4k_1": 0.858811940991957,
+    "P16 insta360_pro2_1": 2.580293542011464,
+    "P16 insta360_pro2_2": 1.4304125924850142,
+    "P16 insta360_pro2_3": 7.444735466643615,
+    "P16 ottica_4k_1": 2.108858874584026,
+    "P16 ottica_4k_2": 2.5493048984539737,
+    "P17 insta360_pro2_1": 1.5961017091785277,
+    "P17 insta360_pro2_2": 1.5314077073062464,
+    "P17 insta360_pro2_3": 3.427878869893125,
+    "P17 ottica_4k_1": 2.5026976541412767,
+    "P21 ottica_4k_2": 1.2246422909068955,
+    "P21 ottica_4k_1": 1.3884367440295375,
+    "P21 insta360_pro2_2": 0.3577006946379868,
+    "P21 insta360_pro2_3": 0.03015148440192752,
+    "P22 ottica_4k_2": 1.7470647235024366,
+    "P22 ottica_4k_1": 1.123729147684844,
+    "P22 insta360_pro2_1": 1.7127747779710154,
+    "P22 insta360_pro2_2": 1.241951171617618,
+    "P22 insta360_pro2_3": 0.6308949196797152,
+    "P23 ottica_4k_2": 2.7533894677393578,
+    "P23 insta360_pro2_1": 3.4285883603304685,
+    "P23 insta360_pro2_2": 0.9658704602067743,
+    "P24 ottica_4k_2": 1.4052882392296715,
+    "P24 ottica_4k_1": 0.821826600972124,
+    "P24 insta360_pro2_1": 11.178324809396296,
+    "P24 insta360_pro2_2": 0.7542917057114759,
+    "P24 insta360_pro2_3": 1.2990668866497144,
+    "P25 ottica_4k_1": 0.9518164149052727,
+    "P25 ottica_4k_2": 1.8263879809168573,
+    "P25 insta360_pro2_1": 9.706571157735631,
+    "P25 insta360_pro2_2": 0.31472306831299707,
+    "P25 insta360_pro2_3": 0.6484466690765481
+  },
+  "mismatch_by_camera_px": {
+    "insta360_pro2_1": 5.797742765354702,
+    "insta360_pro2_2": 3.48303743611318,
+    "insta360_pro2_3": 3.9943021104929217,
+    "ottica_4k_1": 2.2586501725422843,
+    "ottica_4k_2": 1.57845644932447
+  },
+  "noise_px": 2.570207735978368,
+  "position_uncertainty_cm": {
+    "insta360_pro2_1": 0.0,
+    "insta360_pro2_2": 2.411432066780172,
+    "insta360_pro2_3": 2.4998813902810126,
+    "ottica_4k_1": 5.271963021029133,
+    "ottica_4k_2": 11.302592170285685
+  },
+  "rotation_uncertainty_deg": {
+    "insta360_pro2_1": 0.0,
+    "insta360_pro2_2": 0.2725588096061929,
+    "insta360_pro2_3": 0.2635491403077042,
+    "ottica_4k_1": 0.3913002226575604,
+    "ottica_4k_2": 0.9074644830156873
+  },
+  "depth_to_metres": {
+    "insta360_pro2_1": 0.7758278303740943,
+    "insta360_pro2_2": 0.7743617340307014,
+    "insta360_pro2_3": 0.7418969165024777,
+    "ottica_4k_1": 5.546799938439314,
+    "ottica_4k_2": 5.638660142685896
+  },
+  "focal_scale_from_clicks": {
+    "ottica_4k_1": 1.0487089832791914,
+    "ottica_4k_2": 1.098950861898422
+  },
+  "focal_suggestions_px": {},
+  "measurements": [
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_2",
+      "second": "insta360_pro2_1",
+      "metres": 3.75,
+      "role": "fit"
+    },
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_1",
+      "second": "insta360_pro2_3",
+      "metres": 5.1,
+      "role": "fit"
+    },
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_1",
+      "second": "ottica_4k_1",
+      "metres": 5.06,
+      "role": "fit"
+    },
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_1",
+      "second": "ottica_4k_2",
+      "metres": 2.45,
+      "role": "fit"
+    },
+    {
+      "kind": "points",
+      "first": "P17",
+      "second": "P12",
+      "metres": 4.64,
+      "role": "fit"
+    },
+    {
+      "kind": "points",
+      "first": "P17",
+      "second": "P11",
+      "metres": 9.28,
+      "role": "fit"
+    },
+    {
+      "kind": "points",
+      "first": "P11",
+      "second": "P12",
+      "metres": 8.03,
+      "role": "fit"
+    },
+    {
+      "kind": "points",
+      "first": "P12",
+      "second": "P13",
+      "metres": 11.78,
+      "role": "fit"
+    },
+    {
+      "kind": "points",
+      "first": "P17",
+      "second": "P13",
+      "metres": 7.24,
+      "role": "check"
+    },
+    {
+      "kind": "points",
+      "first": "P13",
+      "second": "P11",
+      "metres": 14.26,
+      "role": "check"
+    },
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_2",
+      "second": "insta360_pro2_3",
+      "metres": 6.72,
+      "role": "check"
+    },
+    {
+      "kind": "cameras",
+      "first": "insta360_pro2_2",
+      "second": "ottica_4k_2",
+      "metres": 3.95,
+      "role": "check"
+    }
+  ],
+  "measurement_deviations_pct": {
+    "insta360_pro2_2\u2013insta360_pro2_1": -0.3880490917468175,
+    "insta360_pro2_1\u2013insta360_pro2_3": -0.4359883134482896,
+    "insta360_pro2_1\u2013ottica_4k_1": -0.037894181439270175,
+    "insta360_pro2_1\u2013ottica_4k_2": -0.011105265091932447,
+    "P17\u2013P12": -0.40120905231872034,
+    "P17\u2013P11": 0.1274283523787357,
+    "P11\u2013P12": 0.11464941500303812,
+    "P12\u2013P13": 0.05745143021242304,
+    "P17\u2013P13": 0.36358211900425375,
+    "P13\u2013P11": 0.41884769808298045,
+    "insta360_pro2_2\u2013insta360_pro2_3": 0.04836728988516503,
+    "insta360_pro2_2\u2013ottica_4k_2": -4.008227751528312
+  },
+  "check_passed": false,
+  "warnings": [
+    "not used (clicked in fewer than 2 cameras, or rays nearly parallel): P18, P19, P20",
+    "tape P12\u2013P13: the clicks and the other tapes say 12.35 m, the tape says 11.78 m (-5 %): re-measure it, or a wrong point/camera name?",
+    "ottica_4k_1: badly determined (\u00b1 5.3 cm, \u00b1 0.39\u00b0): add points around it, on other walls/heights",
+    "ottica_4k_2: badly determined (\u00b1 11.3 cm, \u00b1 0.91\u00b0): add points around it, on other walls/heights",
+    "P4 in insta360_pro2_1: 6.8 px off, more than its other clicks allow (\u00d74.8): wrong spot clicked?",
+    "P11 in insta360_pro2_2: 12.3 px off, more than its other clicks allow (\u00d75.5): wrong spot clicked?",
+    "P12 in insta360_pro2_1: 9.4 px off, more than its other clicks allow (\u00d74.1): wrong spot clicked?",
+    "P12 in insta360_pro2_3: 9.8 px off, more than its other clicks allow (\u00d76.3): wrong spot clicked?",
+    "P13 in insta360_pro2_1: 12.2 px off, more than its other clicks allow (\u00d76.4): wrong spot clicked?",
+    "P14 in insta360_pro2_2: 6.2 px off, more than its other clicks allow (\u00d74.8): wrong spot clicked?",
+    "P14 in insta360_pro2_3: 10.1 px off, more than its other clicks allow (\u00d75.0): wrong spot clicked?",
+    "P15 in insta360_pro2_1: 8.6 px off, more than its other clicks allow (\u00d74.7): wrong spot clicked?",
+    "P16 in insta360_pro2_3: 7.4 px off, more than its other clicks allow (\u00d74.2): wrong spot clicked?",
+    "P24 in insta360_pro2_1: 11.2 px off, more than its other clicks allow (\u00d75.0): wrong spot clicked?",
+    "P25 in insta360_pro2_1: 9.7 px off, more than its other clicks allow (\u00d74.3): wrong spot clicked?",
+    "can't be checked (seen by too few cameras, a wrong click there goes unnoticed): P10, P9: click them in more cameras",
+    "tape insta360_pro2_2\u2013ottica_4k_2: off by -4.0 %"
+  ],
+  "floor_z": -2.040785715873651,
+  "camera_centres_world": {
+    "insta360_pro2_1": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "insta360_pro2_2": [
+      2.9858,
+      2.2307,
+      0.2504
+    ],
+    "insta360_pro2_3": [
+      -3.5935,
+      3.5875,
+      -0.0236
+    ],
+    "ottica_4k_1": [
+      4.91,
+      1.1956,
+      0.215
+    ],
+    "ottica_4k_2": [
+      1.9708,
+      -1.4221,
+      0.3078
+    ]
+  }
+}

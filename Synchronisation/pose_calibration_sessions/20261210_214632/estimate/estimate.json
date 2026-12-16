@@ -1,0 +1,71 @@
+{
+  "session_id": "20261210_214632",
+  "created": "2026-12-10T21:49:56",
+  "groups": {
+    "panorama": {
+      "camera_ids": [
+        "insta360_pro2_1",
+        "insta360_pro2_2",
+        "insta360_pro2_3"
+      ],
+      "depth_kind": "radial",
+      "model_size": [
+        1036,
+        518
+      ],
+      "camera_centres": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -2.6736,
+          -0.2825,
+          3.7071
+        ],
+        [
+          -4.6006,
+          0.024,
+          -4.702
+        ]
+      ],
+      "median_depth": [
+        2.7291712760925293,
+        2.7570419311523438,
+        1.9982974529266357
+      ]
+    },
+    "ottica": {
+      "camera_ids": [
+        "ottica_4k_1",
+        "ottica_4k_2"
+      ],
+      "depth_kind": "planar",
+      "model_size": [
+        518,
+        294
+      ],
+      "camera_centres": [
+        [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        [
+          -0.6482,
+          -0.0773,
+          0.248
+        ]
+      ],
+      "median_depth": [
+        0.869362473487854,
+        0.9118044376373291
+      ]
+    }
+  },
+  "warnings": [
+    "ottica_4k_1: no lens profile, VGGT's focal (831 px) is used; to make one: run Synchronisation\\lens_calibration\\lens_calibration_app.py (checkerboard, or field of view), Save, restart the main app, then redo Estimate",
+    "ottica_4k_2: no lens profile, VGGT's focal (816 px) is used; to make one: run Synchronisation\\lens_calibration\\lens_calibration_app.py (checkerboard, or field of view), Save, restart the main app, then redo Estimate"
+  ]
+}

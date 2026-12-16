@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from shared.install_paths import resolve
+
 CONDA_PATH_FOLDERS = ("", "Library/mingw-w64/bin", "Library/usr/bin", "Library/bin", "Scripts", "bin")
 
 
@@ -35,7 +37,9 @@ class ModelEnvironmentSettings:
         """PATH entries to prepend (only the ones that exist), as `conda activate` would."""
         folders = [self.environment_folder / sub for sub in CONDA_PATH_FOLDERS]
         existing = [str(folder) for folder in folders if folder.is_dir()]
-        return {"PATH": ";".join(existing)} if existing else {}
+        # PYTHONNOUSERSITE: only the env's own packages, not the user's personal site-packages
+        # (shared by every env of the same Python version; install/setup.ps1 installs the same way).
+        return {"PYTHONNOUSERSITE": "1", **({"PATH": ";".join(existing)} if existing else {})}
 
 
 @dataclass
@@ -55,9 +59,9 @@ def load_model_environments(config: dict, warnings: list[str] | None = None) -> 
             continue
         environments[key] = ModelEnvironmentSettings(
             model_name=entry.get("model_name") or key,
-            python_executable=Path(entry["python_executable"]),
-            repository_folder=Path(entry["repository_folder"]),
-            checkpoint_path=Path(entry["checkpoint_path"]),
+            python_executable=resolve(entry["python_executable"]),
+            repository_folder=resolve(entry["repository_folder"]),
+            checkpoint_path=resolve(entry["checkpoint_path"]),
             conda_env_name=entry.get("conda_env_name"))
     return environments
 

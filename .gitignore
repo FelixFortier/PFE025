@@ -1,12 +1,30 @@
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
 logs/
-recordings/
-pose_calibration_sessions/
-reference_project/
 *.csv
 *.log
 .vscode/
 .python-version
+reference_project/
 Synchronisation/tests/real_data/real_data_paths.json
+
+# Installed by install/setup.ps1 (see INSTALL.md): code, environments, weights, TMIV build
+/.venv/
+/external/
+model_runners/vggt/weights/
+
+# Recordings and everything made from them (video, depth, TMIV export) stay on the lab PC
+recordings/
+*.yuv
+*.mp4
+*.bit
+
+# Lab data that IS kept: calibration sessions (session/estimate/alignment JSON, rig.json, estimate .npz)
+# and lens profiles (lens_profiles/*.json). Not kept: their pictures, point clouds and model scratch.
+Synchronisation/pose_calibration_sessions/**/*.png
+Synchronisation/pose_calibration_sessions/**/*.jpg
+Synchronisation/pose_calibration_sessions/**/*.ply
+Synchronisation/pose_calibration_sessions/**/_model_work/
+Synchronisation/lens_profiles/*_captures/

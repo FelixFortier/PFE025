@@ -1,2 +1,8 @@
-# Only for running the tests (python -m pytest Synchronisation/tests); the app never imports these.
-pytest
+# Only for running the tests (python -m pytest tests, from Synchronisation); the app never imports these.
+-r requirements.txt
+pytest==9.2.0
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+colorama==0.4.6

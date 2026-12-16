@@ -130,7 +130,7 @@ def test_r10_scale_fit(step):
         assert 0.7 <= fit.k <= 1.4, f"{camera_id} k {fit.k:.2f}"
         assert fit.static_fraction > 0.8, f"{camera_id} static {fit.static_fraction:.2f}"
         assert not any("radial/planar" in w for w in fit.warnings), f"{camera_id}: {fit.warnings}"
-    assert set(step.depth_folder.load_fits()) == set(fits)
+    assert {k for k in step.depth_folder.load_fits() if not k.startswith("_")} == set(fits)   # _summary, _cross_camera: R12
 
 
 def test_r11_stabilised_static_clip(step):

@@ -108,3 +108,33 @@ def test_run_all_on_the_synthetic_recording(tmp_path, monkeypatch):
         assert step.folder.config_path(name).is_file()
     assert step.folder.load_export()["files"]["insta_1"]["texture"]["turned"] is False
     assert export["scales"] == {"insta_1": 1.0, "insta_2": 0.5}
+
+
+def test_fast_config_fits_whole_views_or_falls_back():
+    from tmiv.tmiv_export import fast_encode_config, fit_atlas_sizes
+    half = [(1920, 960)] * 3 + [(1280, 720)] * 2
+    assert fit_atlas_sizes(half, 64, 2, 8912896) == [[1920, 2496], [1920, 2496]]      # tested with TmivEncoder
+    assert fit_atlas_sizes([(3840, 1920)] * 3 + [(1280, 720)] * 2, 64, 2, 8912896) is None
+    reference = {"blockSize": 64, "maxAtlases": 2, "maxLumaPictureSize": 8912896, "PrunerMethod": "HierarchicalPruner",
+                 "HierarchicalPruner": {}, "ServerSideInpainter": {}, "ViewOptimizerMethod": "ServerSideInpainter",
+                 "patchMarginEnabledFlag": True, "intraPeriod": 32}
+    cameras = [{"Resolution": list(s)} for s in half]
+    fast, warnings = fast_encode_config(reference, cameras)
+    assert warnings == [] and fast["PrunerMethod"] == "NoPruner" and fast["ViewOptimizerMethod"] == "NoViewOptimizer"
+    assert not fast["patchMarginEnabledFlag"] and "HierarchicalPruner" not in fast and fast["intraPeriod"] == 32
+    slow, warnings = fast_encode_config(reference, [{"Resolution": [3840, 1920]}] * 3)
+    assert slow is reference and "lower the Insta resolution" in warnings[0]
+
+
+@needs_tmiv
+def test_vvenc_tick_rate_follows_odd_frame_rates(tmp_path):
+    folder, encode, mux = export_folder(tmp_path)
+    ticks = lambda fps: (c := vvenc_command(TOOLS, folder, encode, mux, VSB[0], 26, "RP1", 8, fps, 4)) and (
+        c[c.index("--TicksPerSecond") + 1] if "--TicksPerSecond" in c else None)
+    assert ticks(30) is None and ticks(25) is None and ticks(2) is None      # 90 000 divisible: as encode.py
+    assert ticks(21) == "90006" and ticks(7) == "89999"
+
+
+@needs_tmiv
+def test_chroma_scaling_off_for_8_bit_sources():
+    assert TmivConfigTemplates(TOOLS.config_folder).encode()["chromaScaleEnabledFlag"] is False

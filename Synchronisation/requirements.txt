@@ -1,8 +1,11 @@
-pyqt5
-numpy
-ndlib
-ndi-python
-av
-opencv-python
-pyqtgraph
-ntplib
+# Main app (Python 3.14), pinned from the lab PC environment that produced the validated results (2026-12-11).
+# ndi-python brings the NDI runtime (Processing.NDI.Lib.x64.dll) with it.
+av==19.0.2
+ndi-python==6.3.2.6
+ntplib==0.4.0
+numpy==2.5.5
+opencv-python==5.1.0.95
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+PyQt5_sip==12.20.1
+pyqtgraph==0.14.0

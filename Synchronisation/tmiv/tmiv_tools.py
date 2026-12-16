@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from shared.install_paths import resolve
+
 KEYS = {"encoder": "encoder_exe", "multiplexer": "mux_exe", "decoder": "decoder_exe",
         "renderer": "renderer_exe", "vvenc": "vvenc_exe"}
 
@@ -24,7 +26,7 @@ class TmivToolPaths:
     @classmethod
     def from_config(cls, config: dict) -> "TmivToolPaths":
         section = config.get("tmiv") or {}
-        return cls(**{field: Path(section[key]) if section.get(key) else None for field, key in KEYS.items()})
+        return cls(**{field: resolve(section[key]) if section.get(key) else None for field, key in KEYS.items()})
 
     @property
     def bin_folder(self) -> Path | None:

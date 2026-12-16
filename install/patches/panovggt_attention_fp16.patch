@@ -1,0 +1,24 @@
+diff --git a/panovggt/layers/attention.py b/panovggt/layers/attention.py
+index 61a882e..ae5cac2 100644
+--- a/panovggt/layers/attention.py
++++ b/panovggt/layers/attention.py
+@@ -209,12 +209,16 @@ class FlashAttentionRope(AttentionRope):
+         if self.rope is not None:
+             q = self.rope(q, xpos)
+             k = self.rope(k, xpos)
++            
++        from torch.nn.attention import SDPBackend, sdpa_kernel
+ 
+-        if q.dtype == torch.bfloat16:
+-            with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++        # Inside your forward method in attention.py:
++        if q.dtype in (torch.bfloat16, torch.float16):
++            with torch.backends.cuda.sdp_kernel(enable_flash=True, enable_math=True, enable_mem_efficient=True):
+                 x = scaled_dot_product_attention(q, k, v)
+         else:
+-            with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            # float32 tensors must use SDPBackend.MATH because flash/efficient kernels reject fp32
++            with sdpa_kernel([SDPBackend.MATH]):
+                 x = scaled_dot_product_attention(q, k, v)
+ 
+         x = x.transpose(1, 2).reshape(B, N, C)

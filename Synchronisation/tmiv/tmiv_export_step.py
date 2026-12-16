@@ -17,8 +17,8 @@ from shared.camera_settings import CameraSettings
 from shared.image_preparation import CameraImagePreparer, load_static_mask
 from tmiv.tmiv_conventions import build_sequence_config, build_tmiv_camera, choose_near, scaled_size
 from tmiv.tmiv_depth import DepthUpsampler, write_depth_video
-from tmiv.tmiv_export import (CONTENT_ID, TmivConfigTemplates, TmivExportFolder, check_encoder_limits,
-                              write_qp_file)
+from tmiv.tmiv_export import (CONTENT_ID, ENCODING_MODES, TmivConfigTemplates, TmivExportFolder,
+                              check_encoder_limits, fast_encode_config, write_qp_file)
 from tmiv.tmiv_textures import write_texture_video
 from tmiv.tmiv_tools import TmivToolPaths
 
@@ -27,7 +27,8 @@ DISK_MARGIN = 1.10
 
 class TmivExportStep:
     def __init__(self, recording: RecordingFolder, settings: dict[str, CameraSettings], tools: TmivToolPaths,
-                 camera_ids: list[str] | None = None, scales: dict[str, float] | None = None):
+                 camera_ids: list[str] | None = None, scales: dict[str, float] | None = None,
+                 encoding: str = "fast"):
         """scales: per camera 1.0 (full), 0.5 (half) or 0.25 (quarter) resolution; missing → full."""
         self.recording, self.settings, self.tools = recording, settings, tools
         self.depth = DepthFolder(recording.path)
@@ -36,6 +37,9 @@ class TmivExportStep:
         self.timeline = self.depth.load_timeline()
         done = [c.camera_id for c in self.rig.cameras if self.depth.has_final(c.camera_id)]
         self.camera_ids = [c for c in (camera_ids or done) if c in done]     # only narrowed (5.1.2)
+        if encoding not in ENCODING_MODES:
+            raise ValueError(f"encoding {encoding!r} not in {ENCODING_MODES}")
+        self.encoding = encoding
         self.scales = {c: float((scales or {}).get(c, 1.0)) for c in self.camera_ids}
         for camera_id, scale in self.scales.items():
             scaled_size(self.rig.entry(camera_id).texture_resolution, scale)    # refuses other values now
@@ -84,23 +88,34 @@ class TmivExportStep:
             warnings += [f"{camera_id}: {w}" for w in files[camera_id].pop("warnings")]
 
         templates = TmivConfigTemplates(self.tools.config_folder)
-        encode = templates.encode()
-        self.folder.write_json(self.folder.config_path("encode"), encode)
-        self.folder.write_json(self.folder.config_path("mux"), templates.mux())
-        self.folder.write_json(self.folder.config_path("decode"), templates.decode())
-        write_qp_file(self.folder.qp_path())
-        warnings += check_encoder_limits(encode, cameras)
+        encoding, config_warnings = self.write_configs(templates, cameras)
+        warnings += config_warnings
 
         export = {"created": datetime.datetime.now().isoformat(timespec="seconds"),
                   "recording": str(self.recording.path.resolve()), "rig_session": self.rig.session_id,
                   "content_id": CONTENT_ID, "fps": self.timeline.fps, "frames": self.timeline.tick_count,
                   "clip_s": self.timeline.report.get("clip_s"), "cameras": self.camera_ids,
-                  "near_m": near, "scales": self.scales, "files": files, "tmiv_bin": str(self.tools.bin_folder),
+                  "near_m": near, "scales": self.scales, "encoding": encoding, "files": files, "tmiv_bin": str(self.tools.bin_folder),
                   "templates": str(templates.folder), "warnings": warnings,
                   "seconds": round(time.time() - started, 1)}
         self.folder.write_json(self.folder.export_json_path(), export)
         progress(100, "export written")
         return export
+
+    def write_configs(self, templates: TmivConfigTemplates, cameras: list[dict]) -> tuple[str, list[str]]:
+        """Encoder / mux / decoder configs + QP table; returns the encoding mode used and warnings."""
+        encode, warnings = templates.encode(), []
+        encoding = self.encoding
+        if encoding == "fast":
+            encode, warnings = fast_encode_config(encode, cameras)
+            encoding = "fast" if not warnings else "reference"
+        if encoding == "reference":
+            warnings += check_encoder_limits(encode, cameras)
+        self.folder.write_json(self.folder.config_path("encode"), encode)
+        self.folder.write_json(self.folder.config_path("mux"), templates.mux())
+        self.folder.write_json(self.folder.config_path("decode"), templates.decode())
+        write_qp_file(self.folder.qp_path())
+        return encoding, warnings
 
     def _write_camera(self, camera_id: str, near_m: float, progress) -> dict:
         entry = self.rig.entry(camera_id)

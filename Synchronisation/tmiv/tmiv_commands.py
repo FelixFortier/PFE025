@@ -15,6 +15,7 @@ from tmiv.tmiv_tools import TmivToolPaths
 V3C_GVD, V3C_AVD, V3C_OVD, V3C_PVD = 3, 4, 2, 5
 ATTR_TEXTURE, ATTR_TRANSPARENCY = 0, 2
 VVENC_PRESET = "randomaccess_medium.cfg"
+VVENC_TICKS = 90000
 
 
 def component_of(vsb_info: dict) -> str:
@@ -37,16 +38,17 @@ def read_vsb_info(folder: TmivExportFolder, encode_config: dict, frame_count: in
     return json.loads(folder.vsb_info_path(encode_config, frame_count).read_text(encoding="utf-8"))
 
 
-def _common(folder: TmivExportFolder, threads: int, verbosity: str) -> list[str]:
-    return ["-p", "inputDirectory", str(folder.path), "-p", "outputDirectory", str(folder.path),
+def _common(folder: TmivExportFolder, threads: int, verbosity: str, input_dir: Path | None = None) -> list[str]:
+    return ["-p", "inputDirectory", str(input_dir or folder.path), "-p", "outputDirectory", str(folder.path),
             "-j", str(threads), "-V", verbosity]
 
 
 def encoder_command(tools: TmivToolPaths, folder: TmivExportFolder, frame_count: int, threads: int,
                     start_frame: int = 0, verbosity: str = "info") -> list[str]:
-    return ([str(tools.encoder), "-c", str(folder.config_path("encode"))] + _common(folder, threads, verbosity)
+    return ([str(tools.encoder), "-c", str(folder.config_path("encode"))]
+            + _common(folder, threads, verbosity, folder.input_dir)
             + ["-s", CONTENT_ID, "-n", str(frame_count), "-f", str(start_frame),
-               "-p", "configDirectory", str(folder.path)])
+               "-p", "configDirectory", str(folder.config_dir)])
 
 
 def video_data_path(folder: TmivExportFolder, encode_config: dict, frame_count: int, vsb_info: dict) -> Path:
@@ -67,7 +69,10 @@ def video_bitstream_path(folder: TmivExportFolder, mux_config: dict, frame_count
 
 def vvenc_command(tools: TmivToolPaths, folder: TmivExportFolder, encode_config: dict, mux_config: dict,
                   vsb_info: dict, qp: int, rate_id: str, frame_count: int, fps: int, threads: int,
-                  preset: str = VVENC_PRESET) -> list[str]:
+                  preset: str = VVENC_PRESET, recon: bool = True) -> list[str]:
+    """recon=False: no reconstruction file (TMIV's VVenC presets write a debug `rec.yuv` into the
+    working folder; with several VVenC at once they overwrite each other's). preset: randomaccess_medium.cfg (CTC, reference mode) or randomaccess_faster.cfg (fast mode:
+    7× faster, −0.4 dB, +5 % bits on our atlases)."""
     width, height = vsb_info["frame_size"]
     bits = vsb_info["bit_depth"]
     command = [str(tools.vvenc_ff), "--Threads", str(threads), "-c", str(tools.config_folder / "vvenc" / preset),
@@ -77,6 +82,12 @@ def vvenc_command(tools: TmivToolPaths, folder: TmivExportFolder, encode_config:
                "--SEIDecodedPictureHash", "1", "--POC0IDR", "1",
                "--ReWriteParamSets", str(int(encode_config["rewriteParameterSets"])),
                "--InputBitDepth", str(bits), "--OutputBitDepth", str(bits)]
+    if not recon:
+        command += ["-o", ""]
+    if VVENC_TICKS % int(fps):
+        # VVenC's clock runs at 90 000 ticks/s and refuses a frame rate that does not divide it
+        # (e.g. a 21 fps clip): use the nearest multiple of the frame rate instead.
+        command += ["--TicksPerSecond", str(int(fps) * round(VVENC_TICKS / int(fps)))]
     intra_period = encode_config["intraPeriod"]
     if intra_period != _cfg_value(tools.config_folder / "vvenc" / preset, "IntraPeriod"):
         command += ["--IntraPeriod", str(intra_period), "--GOPSize", str(intra_period)]
@@ -110,5 +121,5 @@ def decoder_command(tools: TmivToolPaths, folder: TmivExportFolder, frame_count:
                     view: str, threads: int, output_frames: int | None = None, verbosity: str = "info") -> list[str]:
     """Decodes the muxed bitstream and renders source view `view` (its parameters from T01.json)."""
     return ([str(tools.decoder), "-c", str(folder.config_path("decode"))] + _common(folder, threads, verbosity)
-            + ["-p", "configDirectory", str(folder.path), "-s", CONTENT_ID, "-n", str(frame_count),
+            + ["-p", "configDirectory", str(folder.config_dir), "-s", CONTENT_ID, "-n", str(frame_count),
                "-N", str(output_frames or frame_count), "-r", rate_id, "-v", view])

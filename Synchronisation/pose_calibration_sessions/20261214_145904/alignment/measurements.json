@@ -1,0 +1,51 @@
+[
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_1",
+    "second": "insta360_pro2_2",
+    "metres": 3.752,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_2",
+    "second": "insta360_pro2_3",
+    "metres": 6.721,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "insta360_pro2_3",
+    "second": "ottica_4k_1",
+    "metres": 8.871,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "ottica_4k_1",
+    "second": "ottica_4k_2",
+    "metres": 4.07,
+    "role": "fit"
+  },
+  {
+    "kind": "cameras",
+    "first": "ottica_4k_1",
+    "second": "insta360_pro2_1",
+    "metres": 5.064,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P2",
+    "second": "P24",
+    "metres": 1.036,
+    "role": "fit"
+  },
+  {
+    "kind": "points",
+    "first": "P24",
+    "second": "P25",
+    "metres": 0.592,
+    "role": "fit"
+  }
+]

@@ -1,0 +1,71 @@
+{
+  "session_id": "20261210_230740",
+  "created": "2026-12-11T03:19:45",
+  "groups": {
+    "panorama": {
+      "camera_ids": [
+        "insta360_pro2_1",
+        "insta360_pro2_2",
+        "insta360_pro2_3"
+      ],
+      "depth_kind": "radial",
+      "model_size": [
+        1036,
+        518
+      ],
+      "camera_centres": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -2.6768,
+          -0.2739,
+          3.7151
+        ],
+        [
+          -4.5817,
+          0.0214,
+          -4.6916
+        ]
+      ],
+      "median_depth": [
+        2.737969398498535,
+        2.767625093460083,
+        2.004089593887329
+      ]
+    },
+    "ottica": {
+      "camera_ids": [
+        "ottica_4k_1",
+        "ottica_4k_2"
+      ],
+      "depth_kind": "planar",
+      "model_size": [
+        518,
+        294
+      ],
+      "camera_centres": [
+        [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        [
+          -0.6408,
+          -0.0754,
+          0.2433
+        ]
+      ],
+      "median_depth": [
+        0.8522448539733887,
+        0.8983972668647766
+      ]
+    }
+  },
+  "warnings": [
+    "ottica_4k_1: lens profile changed since the capture: the stored frame is undistorted with the current one (fine if the zoom/focus didn't change)",
+    "ottica_4k_2: lens profile changed since the capture: the stored frame is undistorted with the current one (fine if the zoom/focus didn't change)"
+  ]
+}

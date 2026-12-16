@@ -1,0 +1,100 @@
+{
+  "group_name": "ottica",
+  "camera_ids": [
+    "ottica_4k_1",
+    "ottica_4k_2"
+  ],
+  "projections": [
+    "perspective",
+    "perspective"
+  ],
+  "depth_kind": "planar",
+  "lat_ranges": [
+    null,
+    null
+  ],
+  "records": [
+    {
+      "camera_id": "ottica_4k_1",
+      "source_size": [
+        1280,
+        720
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        6,
+        0,
+        1274,
+        720
+      ],
+      "output_size": [
+        518,
+        294
+      ],
+      "scale_x": 2.447876447876448,
+      "scale_y": 2.4489795918367347,
+      "undistorted": false,
+      "notes": []
+    },
+    {
+      "camera_id": "ottica_4k_2",
+      "source_size": [
+        1280,
+        720
+      ],
+      "eye_rows": null,
+      "crop_box": [
+        6,
+        0,
+        1274,
+        720
+      ],
+      "output_size": [
+        518,
+        294
+      ],
+      "scale_x": 2.447876447876448,
+      "scale_y": 2.4489795918367347,
+      "undistorted": false,
+      "notes": []
+    }
+  ],
+  "intrinsics_model": {
+    "ottica_4k_1": {
+      "fx": 339.6454772949219,
+      "fy": 339.79998779296875,
+      "cx": 259.0,
+      "cy": 147.0
+    },
+    "ottica_4k_2": {
+      "fx": 333.3592224121094,
+      "fy": 333.0494079589844,
+      "cx": 259.0,
+      "cy": 147.0
+    }
+  },
+  "intrinsics_full": {
+    "ottica_4k_1": {
+      "fx": 831.4101644979941,
+      "fy": 832.163235411352,
+      "cx": 640.0,
+      "cy": 360.0,
+      "source": "vggt",
+      "vggt_fx": 831.4101644979941,
+      "vggt_fy": 832.163235411352
+    },
+    "ottica_4k_2": {
+      "fx": 816.022189225009,
+      "fy": 815.6312031648597,
+      "cx": 640.0,
+      "cy": 360.0,
+      "source": "vggt",
+      "vggt_fx": 816.022189225009,
+      "vggt_fy": 815.6312031648597
+    }
+  },
+  "warnings": [
+    "ottica_4k_1: no lens profile, VGGT's focal (831 px) is used; to make one: run Synchronisation\\lens_calibration\\lens_calibration_app.py (checkerboard, or field of view), Save, restart the main app, then redo Estimate",
+    "ottica_4k_2: no lens profile, VGGT's focal (816 px) is used; to make one: run Synchronisation\\lens_calibration\\lens_calibration_app.py (checkerboard, or field of view), Save, restart the main app, then redo Estimate"
+  ]
+}
