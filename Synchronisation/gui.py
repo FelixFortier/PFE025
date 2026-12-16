@@ -508,6 +508,10 @@ class MainWindow(QMainWindow):
         # la médiane sur N mesures absorbe la variabilité pipeline ±75ms des Insta.
         self._flash_history: list[dict] = []
         self._flash_reject_streak: int = 0
+        # True while a "Flash Check" runs: measure the visual spread with the
+        # current delays and change nothing (the only metric that shows what
+        # the eye sees; the NTP-based metrics can't, see sync_metrics.py).
+        self._flash_measure_only: bool = False
         self._cam_name_by_id = {c.camera_id: c.name for c in self.runtime.streams}
 
         self._build_ui()
@@ -587,6 +591,25 @@ class MainWindow(QMainWindow):
         """)
         self._btn_flash.clicked.connect(self._on_flash_calib)
         tb.addWidget(self._btn_flash)
+
+        self._btn_flash_check = QPushButton("\u26a1  Flash Check")
+        self._btn_flash_check.setFixedSize(125, 28)
+        self._btn_flash_check.setToolTip(
+            "Measures the visual offset between the streams WITHOUT changing\n"
+            "any delay: use it after Flash Calib to see what is left.\n"
+            "Same gesture: one sharp light OFF or ON during the capture window.")
+        self._btn_flash_check.setStyleSheet(f"""
+            QPushButton {{
+                background-color: #6e5a9e; color: white;
+                border: none; border-radius: 4px;
+                font-size: 11px; font-weight: bold;
+            }}
+            QPushButton:hover   {{ background-color: #8570b8; }}
+            QPushButton:pressed {{ background-color: #594985; }}
+            QPushButton:disabled {{ background-color: #444; color: #888; }}
+        """)
+        self._btn_flash_check.clicked.connect(self._on_flash_check)
+        tb.addWidget(self._btn_flash_check)
 
         self._btn_flash_reset = QPushButton("↺  Reset Calib")
         self._btn_flash_reset.setFixedSize(110, 28)
@@ -1227,8 +1250,42 @@ class MainWindow(QMainWindow):
         #   médiane déjà calculée, c'est probablement un mauvais detect.
         _SPREAD_REJECT_MS  = 150.0   # règle 1 : spread trop grand
         _OUTLIER_REJECT_MS = 200.0   # règle 2 : écart vs médiane
+        # Règle 0 (every flash, the first one too): pipelines differ by well under
+        #   a second, so a larger spread is a wrong detection. Applied unchecked,
+        #   one such first flash locked a camera 3.8 s back, and rule 1 then
+        #   rejected every later flash.
+        # Règle 3 (every flash): a camera can only be shown as far back as its
+        #   frame buffer reaches (SYNC_BUFFER_SEC × TARGET_FPS frames: ~3 s at
+        #   30 fps, ~1.5 s at 60 fps). A longer delay would just show its oldest
+        #   frame (latest_frame) or no frame (aligned mode, frame_at), so the
+        #   measurement is refused instead of applied.
+        _PLAUSIBLE_SPREAD_MS = 1000.0
+        _BUFFER_MARGIN_MS    = 200.0
 
         n_hist_before = len(self._flash_history)
+
+        if result.spread_ms > _PLAUSIBLE_SPREAD_MS:
+            reason = (f"spread {result.spread_ms:.0f}ms > {_PLAUSIBLE_SPREAD_MS:.0f}ms "
+                      f"(not a real pipeline difference: a wrong detection)")
+            print(f"[FlashCalib] Measurement REJECTED — {reason}", flush=True)
+            return {"_rejected": True, "_reason": reason}
+
+        too_long = []
+        for cid, ideal_ms in ideal_this.items():
+            cam = cam_by_id[cid]
+            try:
+                buf = cam.get_buffer_snapshot()
+                reach_ms = (buf[-1].capture_monotonic - buf[0].capture_monotonic) * 1000.0 if len(buf) > 1 else 0.0
+            except Exception:
+                continue
+            other_ms = (getattr(cam, "display_delay_sec", 0.0) + getattr(cam, "dynamic_delay_sec", 0.0)) * 1000.0
+            if ideal_ms + other_ms > reach_ms - _BUFFER_MARGIN_MS:
+                too_long.append(f"{self._cam_name_by_id.get(cid, cid)} needs {ideal_ms + other_ms:.0f}ms, "
+                                f"its buffer holds {reach_ms:.0f}ms")
+        if too_long:
+            reason = "delay longer than the frame buffer: " + "; ".join(too_long)
+            print(f"[FlashCalib] Measurement REJECTED — {reason}", flush=True)
+            return {"_rejected": True, "_reason": reason}
 
         if n_hist_before >= 1 and result.spread_ms > _SPREAD_REJECT_MS:
             print(
@@ -1341,15 +1398,29 @@ class MainWindow(QMainWindow):
         self._validation_bar.setVisible(True)
         QTimer.singleShot(8000, lambda: self._validation_bar.setVisible(False))
 
+    def _reset_flash_buttons(self):
+        self._btn_flash.setText("\u26a1  Flash Calib")
+        self._btn_flash_check.setText("\u26a1  Flash Check")
+
     def _on_flash_calib(self):
+        """Flash Calib: measure the visual offset, then apply delays."""
+        self._start_flash(measure_only=False)
+
+    def _on_flash_check(self):
+        """Flash Check: measure the visual offset only; no delay changes."""
+        self._start_flash(measure_only=True)
+
+    def _start_flash(self, measure_only: bool):
         """Démarre une session de mesure d'écart visuel par flash lumineux."""
-        print("[FlashCalib] Button clicked.", flush=True)
+        mode = "check" if measure_only else "calibration"
+        print(f"[FlashCalib] Button clicked ({mode}).", flush=True)
         if self._flash_calib.is_running:
             print("[FlashCalib] Session in progress → cancel.", flush=True)
             self._flash_calib.cancel()
-            self._btn_flash.setText("\u26a1  Flash Calib")
+            self._reset_flash_buttons()
             self._validation_bar.setVisible(False)
             return
+        self._flash_measure_only = measure_only
 
         # Avertir si le modèle RTCP n'est pas encore stabilisé sur une Insta.
         # La fenêtre glissante de 20 SRs (~100 s) doit être pleine pour que
@@ -1377,7 +1448,7 @@ class MainWindow(QMainWindow):
             self._validation_bar.setVisible(True)
             self._validation_bar.raise_()
             # On laisse quand même démarrer : l'utilisateur est prévenu.
-        ok = self._flash_calib.start()
+        ok = self._flash_calib.start(mode=mode)
         print(f"[FlashCalib] start() → {ok}", flush=True)
         if not ok:
             self._lbl_val_icon.setText("\u2716")
@@ -1390,10 +1461,10 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(5000, lambda: self._validation_bar.setVisible(False))
             return
 
-        self._btn_flash.setText("\u26a1  Cancel")
+        (self._btn_flash_check if measure_only else self._btn_flash).setText("\u26a1  Cancel")
         self._lbl_val_icon.setText("\u26a1")
         self._lbl_val_icon.setStyleSheet(_style(_GOLD, 16, bold=True))
-        self._lbl_val_title.setText(f"Flash Calibration in progress… | Turn the light Off or On in a single action! | {roi_count}/{len(self.runtime.streams)} cameras with ROI set")
+        self._lbl_val_title.setText(f"Flash {'Check (measure only)' if measure_only else 'Calibration'} in progress… | Turn the light Off or On in a single action! | {roi_count}/{len(self.runtime.streams)} cameras with ROI set")
         self._lbl_val_detail.setText("0/0 cameras triggered · 0.0s")
         self._lbl_val_spread.setText("")
         self._validation_bar.setVisible(True)
@@ -1411,7 +1482,7 @@ class MainWindow(QMainWindow):
             print("[FlashCalib] EXCEPTION dans tick():", flush=True)
             traceback.print_exc()
             self._flash_calib.cancel()
-            self._btn_flash.setText("\u26a1  Flash Calib")
+            self._reset_flash_buttons()
             return
         det, total, elapsed = self._flash_calib.progress
         if not finished:
@@ -1420,7 +1491,9 @@ class MainWindow(QMainWindow):
             return
 
         # ── Affichage du résultat final ────────────────────────────────
-        self._btn_flash.setText("\u26a1  Flash Calib")
+        self._reset_flash_buttons()
+        measure_only = self._flash_measure_only
+        check_tag = "  ·  CHECK, nothing applied" if measure_only else ""
         result = self._flash_calib.result
         if result is None:
             return
@@ -1468,7 +1541,7 @@ class MainWindow(QMainWindow):
         self._lbl_val_icon.setText("\u26a1")
         self._lbl_val_icon.setStyleSheet(_style(color, 16, bold=True))
         self._lbl_val_title.setText(
-            f"{verdict}  ({n_det}/{n_det + len(result.not_detected)} cameras)")
+            f"{verdict}  ({n_det}/{n_det + len(result.not_detected)} cameras){check_tag}")
 
         # ── APPLICATION AUTOMATIQUE de la calibration ─────────────────────
         # L'offset flash mesure l'écart visuel réel (intrinsèque) de chaque
@@ -1476,8 +1549,9 @@ class MainWindow(QMainWindow):
         # l'autre (ancrage NDI/RTCP), on l'applique à chaud : chaque caméra
         # reçoit un délai = (offset_max - offset_cam) pour que la plus en
         # avance attende les autres. Résultat : spread visuel → ~0.
-        applied = self._apply_flash_calibration(result)
-        if not applied.get("_rejected"):
+        # Flash Check: nothing is applied, history untouched.
+        applied = {} if measure_only else self._apply_flash_calibration(result)
+        if applied and not applied.get("_rejected"):
             self._note_aligner_state_for_recording("flash calibration")
 
         # ── Mesure rejetée (flash mal détecté, outlier timestamps) ────────
@@ -1556,7 +1630,8 @@ class MainWindow(QMainWindow):
 
         # Popup modal pour s'assurer que le verdict est vu
         msg = QMessageBox(self)
-        msg.setWindowTitle("Flash Calib — Result")
+        msg.setWindowTitle("Flash Check — Result (nothing applied)" if measure_only
+                           else "Flash Calib — Result")
         icon_kind = (QMessageBox.Information if spread < ok_thr
                      else QMessageBox.Warning if spread < acc_thr
                      else QMessageBox.Critical)
@@ -1586,7 +1661,8 @@ class MainWindow(QMainWindow):
             name = self._cam_name_by_id.get(cid, cid)
             off = result.relative_offsets_ms.get(cid, 0.0)
             print(f"  {name:25s} flash @ {ts:.6f}  (+{off:.1f} ms)", flush=True)
-        print(f"  Visual spread = {spread:.1f} ms", flush=True)
+        print(f"  Visual spread = {spread:.1f} ms"
+              f"{'  [CHECK, nothing applied]' if measure_only else ''}", flush=True)
         if result.not_detected:
             print(f"  Not detected: {result.not_detected}", flush=True)
 

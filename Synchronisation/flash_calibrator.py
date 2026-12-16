@@ -43,6 +43,11 @@ DEFAULT_DURATION_S       = 30.0    # timeout dur (sécurité). On n'attend
 DEFAULT_BASELINE_SAMPLES = 10      # K échantillons pour le baseline
 DEFAULT_THRESHOLD_DELTA  = 12.0    # écart luma min (échelle 0-255)
 ROI_FRACTION             = 1.0     # ROI = image entière (robuste 360° fisheye)
+LUMA_SAMPLE_PIXELS       = 50_000  # pixels read per frame (evenly spread). A light
+                                   # switching changes the whole image, so a ~50k-pixel
+                                   # sample gives the same mean; reading every pixel of a
+                                   # 3840x1920 frame took ~124 ms, which made each tick last
+                                   # seconds and spaced the samples seconds apart.
 
 @dataclass
 class ROI:
@@ -93,11 +98,14 @@ class FlashCalibrator:
         self._t_start_mono = 0.0
         self._t_first_detect_mono: Optional[float] = None
         self._result: Optional[FlashResult] = None
+        self._mode = "calibration"   # "calibration" (delays applied by the GUI) | "check"
 
     # ─── Interface publique ────────────────────────────────────────────
 
-    def start(self) -> bool:
-        """Arme la détection. Retourne False si aucune caméra connectée."""
+    def start(self, mode: str = "calibration") -> bool:
+        """Arme la détection. Retourne False si aucune caméra connectée.
+        mode only labels the CSV row: "calibration" or "check" (measure only)."""
+        self._mode = mode
         connected = [c for c in self._cameras
                      if getattr(c, "is_connected", False)]
         if not connected:
@@ -194,8 +202,9 @@ class FlashCalibrator:
         if not buf:
             return
 
-        # Limite de sécurité : ne traite jamais plus de 8 frames par tick et
-        # par caméra (évite de bloquer la GUI si le buffer s'est rempli).
+        # EVERY new frame is read: the flash is timed by the first frame that
+        # shows it, so a skipped frame is a timing error (the former cap of 8
+        # frames per tick skipped most of them). Reading one costs ~1 ms now.
         new_frames = []
         for tf in buf:
             if tf is None or tf.frame is None:
@@ -203,8 +212,6 @@ class FlashCalibrator:
             if tf.capture_monotonic <= st.last_ntp_seen:
                 continue
             new_frames.append(tf)
-        if len(new_frames) > 8:
-            new_frames = new_frames[-8:]
 
         for tf in new_frames:
             st.last_ntp_seen = tf.capture_monotonic
@@ -332,6 +339,8 @@ class FlashCalibrator:
                 except Exception as exc:
                     print(f"      → dump failed: {exc}")
         print("[FlashCalib] =======================")
+        if dump_dir is not None:
+            self._dump_all(dump_dir)
 
         detections = {sid: s.flash_ntp for sid, s in self._states.items()
                       if s.flash_ntp is not None}
@@ -374,6 +383,28 @@ class FlashCalibrator:
 
         self.log_flash_results()
 
+    def _dump_all(self, dump_dir: str) -> None:
+        """Diagnostic for every camera: luma trace on ONE time axis (seconds since the
+        session started) and a summary (detection time, threshold, ROI). Shows what
+        triggered each detection (a few kB per flash)."""
+        t0 = self._t_start_mono
+        try:
+            with open(os.path.join(dump_dir, "detections.csv"), "w", encoding="utf-8") as f:
+                f.write("camera,detected_t_s,baseline,threshold_fixed,roi\n")
+                for st in self._states.values():
+                    t = "" if st.flash_ntp is None else f"{st.flash_ntp - t0:.3f}"
+                    roi = "" if st.roi is None else f"{st.roi.x} {st.roi.y} {st.roi.width} {st.roi.height}"
+                    f.write(f"{st.cam_id},{t},{st.baseline:.2f},{self._threshold:.1f},{roi}\n")
+            for st in self._states.values():
+                safe = "".join(c if c.isalnum() else "_" for c in st.cam_id)
+                with open(os.path.join(dump_dir, f"trace_{safe}.csv"), "w", encoding="utf-8") as f:
+                    f.write("t_s,luma\n")
+                    for mono, lu in st.samples:
+                        f.write(f"{mono - t0:.3f},{lu:.3f}\n")
+            print(f"[FlashCalib] diagnostic dump: {dump_dir}", flush=True)
+        except Exception as exc:
+            print(f"[FlashCalib] diagnostic dump failed: {exc}", flush=True)
+
     def log_flash_results(self):
     
             self._flash_metrics_writer = None
@@ -393,6 +424,8 @@ class FlashCalibrator:
                 "detected_count",
                 "spread_ms",
                 "max_relative_offset_ms",
+                "mode",
+                "offsets_ms",
             ])
     
             max_offset = (
@@ -408,6 +441,9 @@ class FlashCalibrator:
                 self._result.detected_count,
                 f"{self._result.spread_ms:.3f}",
                 f"{max_offset:.3f}",
+                self._mode,
+                ";".join(f"{cid}={off:.1f}" for cid, off in
+                         sorted(self._result.relative_offsets_ms.items(), key=lambda x: x[1])),
             ])
     
             self._flash_metrics_file.flush()
@@ -440,7 +476,7 @@ def _mean_luma_center(frame: np.ndarray) -> float:
     rw = int(w * ROI_FRACTION)
     y0 = (h - rh) // 2
     x0 = (w - rw) // 2
-    step = 4
+    step = _sample_step(rh, rw)
     if frame.ndim == 2:
         roi = frame[y0:y0 + rh:step, x0:x0 + rw:step].astype(np.float32)
     elif frame.shape[2] >= 3:
@@ -454,20 +490,24 @@ def _mean_luma_center(frame: np.ndarray) -> float:
     return float(roi.mean())
 
 
+def _sample_step(height: int, width: int) -> int:
+    """Pixel stride so that about LUMA_SAMPLE_PIXELS pixels are read."""
+    return max(1, int(np.sqrt(height * width / LUMA_SAMPLE_PIXELS)))
+
+
 def _mean_luma_roi(frame: np.ndarray, roi: ROI) -> float:
-    """Luminance moyenne d'une ROI tracée par l'utilisateur.
-    La ROI doit être très précise donc pas de downsampling nécessaire
+    """Luminance moyenne d'une ROI tracée par l'utilisateur. The ROI edges are
+    exact; inside it, pixels are read on an even grid (_sample_step).
     """
     x0 = max(0, roi.x)
     y0 = max(0, roi.y)
     x1 = min(frame.shape[1], roi.x + roi.width)
     y1 = min(frame.shape[0], roi.y + roi.height)
 
-    if x1 > x0 and y1 > y0:
-        frame = frame[y0:y1, x0:x1]
-
     if x1 <= x0 or y1 <= y0:
         return 0.0
+    step = _sample_step(y1 - y0, x1 - x0)
+    frame = frame[y0:y1:step, x0:x1:step]
     
     if frame.ndim == 2:
         roi_pixels = frame.astype(np.float32)

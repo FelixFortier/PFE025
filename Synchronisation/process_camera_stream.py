@@ -383,6 +383,9 @@ class ProcessCameraStream:
         self._display_delay_sec = max(0.0, float(display_delay_ms) / 1000.0)
         self._dynamic_delay_sec = 0.0
         self._calib_delay_sec = 0.0
+        # Flash ROI, set from the GUI's "Set ROI" (RtpCameraStream has the same
+        # attribute; without it Flash Calib crashed when an Insta had no ROI).
+        self.roi = None
         self._buffer: collections.deque[TimestampedFrame] = collections.deque(
             maxlen=max_frames)
         self._lock = threading.Lock()
