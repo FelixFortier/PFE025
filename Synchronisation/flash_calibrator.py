@@ -115,7 +115,7 @@ class FlashCalibrator:
             except Exception:
                 pass
             if c.roi:
-                st.roi = c.roi
+                st.roi = getattr(c, "roi", None)
             self._states[c.camera_id] = st
         self._t_start_mono = time.monotonic()
         self._t_first_detect_mono = None

@@ -1362,8 +1362,8 @@ class MainWindow(QMainWindow):
                 _sc = _cam.sr_count
                 if 0 < _sc < _RTCP_MIN_SR:
                     rtcp_warn.append(f"{_cam.name}: {_sc}/{_RTCP_MIN_SR} SRs")
-            if _cam.roi is not None:
-                roi_count = roi_count+1
+            if getattr(_cam, "roi", None) is not None:
+                roi_count += 1
         if rtcp_warn:
             print(f"[FlashCalib] WARNING: RTCP not yet stable — "
                   f"{', '.join(rtcp_warn)} — wait ~{_RTCP_MIN_SR * 5}s",

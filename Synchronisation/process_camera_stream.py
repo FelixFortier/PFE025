@@ -51,6 +51,7 @@ import av
 import cv2
 import numpy as np
 
+from flash_calibrator import ROI
 from gst_camera_stream import TimestampedFrame
 from rtp_camera_stream import RtpCameraStream
 
@@ -405,6 +406,8 @@ class ProcessCameraStream:
         self._restarts_left = 1
         # Longer than the child's start (new interpreter + filling the ring).
         self.silence_limit_s = CHILD_SILENCE_LIMIT_S
+
+        self.roi: ROI | None = None
 
     # Frame selection and delays: the same code as RtpCameraStream, so both
     # modes pick the same frame from the same buffer.
