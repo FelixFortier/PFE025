@@ -1011,6 +1011,7 @@ class MainWindow(QMainWindow):
         # métriques, les cartes et le graphique.
         snap: AlignedSnapshot | None = None
         aligned_ts = None
+        offsets = {}
         if self.runtime.aligner.is_enabled:
             snap = self.runtime.aligner.get_aligned_frames()
             offsets = self.runtime.aligner.get_offsets()
@@ -1072,7 +1073,8 @@ class MainWindow(QMainWindow):
 
             ref_eff = (getattr(ref_cam, "display_delay_sec", 0.0)
                        + getattr(ref_cam, "calib_delay_sec", 0.0))
-            ref_vis = ref_tf.ntp_timestamp + ref_eff
+            ref_vis = (ref_tf.ntp_timestamp + ref_eff
+                       + offsets.get(ref_cam.camera_id, 0.0))
 
             # Graphe 2 (résidu temporel) : suit l'évolution du timestamp
             # affiché de chaque flux par rapport au temps de référence calculé.
@@ -1098,7 +1100,8 @@ class MainWindow(QMainWindow):
                 if cam_tf is not None:
                     cam_eff = (getattr(cam, "display_delay_sec", 0.0)
                                + getattr(cam, "calib_delay_sec", 0.0))
-                    cam_vis = cam_tf.ntp_timestamp + cam_eff
+                    cam_vis = (cam_tf.ntp_timestamp + cam_eff
+                               + offsets.get(cid, 0.0))
                     delta_ms = (cam_vis - ref_vis) * 1000.0
                     #self.logged_delta_ms = max(self.logged_delta_ms, abs(delta_ms)) # For logging
                     self._delta_samples.append(abs(delta_ms))
