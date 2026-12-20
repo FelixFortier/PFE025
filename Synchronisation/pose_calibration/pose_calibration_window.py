@@ -605,9 +605,14 @@ class AlignmentPage(QWidget):
         roles = {m.name: m.role for m in self.alignment.measurements}
         for name, value in result.deviation_by_measurement.items():
             line = f"  {name} ({roles.get(name, '?')}): {value:+.2f} %"
+            if name in result.held_out_cm:
+                line += f"   held out: {result.held_out_cm[name]:+.1f} cm"
             if name in result.tape_from_clicks:
                 line += f"   (the clicks + other tapes say {result.tape_from_clicks[name]:.2f} m)"
             lines.append(line)
+        if result.held_out_cm:
+            rms = float(np.sqrt(np.mean(np.square(list(result.held_out_cm.values())))))
+            lines.append(f"Honest tape error (each fit tape left out of the solve in turn): {rms:.1f} cm rms")
         lines.append({True: "✓ check measurements pass", False: "✗ a check measurement is off by more than 3 %",
                       None: "no check measurement"}[result.check_passed])
         worst = sorted(result.mismatch_by_click.items(), key=lambda item: -item[1])[:5]

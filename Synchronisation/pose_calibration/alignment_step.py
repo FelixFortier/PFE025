@@ -91,6 +91,9 @@ class BundleSummary:
     tape_from_clicks: dict[str, float] = field(default_factory=dict)   # fit tape → metres from the clicks + median tape scale
     focal_suggestions: dict[str, tuple[float, float, float]] = field(default_factory=dict)
     # Ottica → (fx used now, fx the clicks want, ± of that): only when off by more than FOCAL_SUGGESTION
+    held_out_cm: dict[str, float] = field(default_factory=dict)
+    # fit tape → rig minus tape (cm) when the solve is redone WITHOUT that tape: the honest error. A fit
+    # tape's own deviation is small by construction (the solve was pulled to it); this one is not.
 
 
 @dataclass
@@ -663,6 +666,18 @@ class RigAlignmentStep:
                     warnings.append(f"{camera_id}: the clicks want a focal length of {fx * scale:.0f} ± {fx * sd:.0f} px, "
                                     f"not {fx:.0f} ({100 * (scale - 1):+.0f} %): the lens profile may be off")
 
+        # Leave-one-out: solve again without each fit tape (from the solved state, so it is quick) and
+        # measure that tape on the result. Needs another fit tape left to give the metres.
+        held_out_cm = {}
+        if len(fit) >= 2:
+            for k, measurement in enumerate(fit):
+                without = ba.bundle_adjust(result.camera_to_world, result.points, observations,
+                                           distances[:k] + distances[k + 1:], camera_index[self.origin_camera_id])
+                poses_k = {c: without.camera_to_world[i] for c, i in camera_index.items()}
+                points_k = {label: without.points[i] for label, i in label_index.items()}
+                held_out_cm[measurement.name] = 100.0 * (self._tape_distance(measurement, poses_k, points_k)
+                                                         - measurement.metres)
+
         solved_poses = {c: result.camera_to_world[i] for c, i in camera_index.items()}
         solved_points = {label: result.points[i] for label, i in label_index.items()}
         mismatch_by_click = {key: float(m) for key, m in zip(keys, result.mismatch_px)}
@@ -699,7 +714,7 @@ class RigAlignmentStep:
 
         self.bundle = BundleSummary(solved_poses, solved_points, mismatch_by_click, mismatch_by_camera, position_cm,
                                     rotation_deg, {}, deviations, check_passed, result.noise_px, warnings,
-                                    tape_from_clicks, focal_suggestions)
+                                    tape_from_clicks, focal_suggestions, held_out_cm)
         self.bundle.depth_to_metres = self._depth_scales(by_label)
         self.measurements = list(measurements)
         self.floor = None
